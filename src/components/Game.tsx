@@ -15,8 +15,24 @@ type Move = {
 // A start letter must have at least this many cities in the dataset.
 const START_MIN_CITIES = 200;
 
+// Chain rule: letters never required as the next letter.
+const SKIP_LETTERS = ["x", "q"];
+// ...and so are letters that start fewer cities than this in the dataset.
+const NEXT_MIN_CITIES = 20;
+
+// Last letter of the city; if that letter is skipped or too rare, step back one
+// letter and repeat. ("climax" -> x is skipped -> a)
+function nextLetter(normalised: string, counts: Record<string, number>): string {
+  for (let i = normalised.length - 1; i >= 0; i--) {
+    const l = normalised[i];
+    if (!SKIP_LETTERS.includes(l) && (counts[l] ?? 0) >= NEXT_MIN_CITIES) return l;
+  }
+  return normalised[normalised.length - 1]; // every letter was skipped: give up stepping back
+}
+
 export default function Game() {
   const [cities, setCities] = useState<Set<string> | null>(null);
+  const [letterCounts, setLetterCounts] = useState<Record<string, number>>({});
   const [loadError, setLoadError] = useState(false);
   const [startLetter, setStartLetter] = useState<string | null>(null);
   const [moves, setMoves] = useState<Move[]>([]);
@@ -42,6 +58,7 @@ export default function Game() {
         const eligible = Object.keys(counts).filter((l) => counts[l] >= START_MIN_CITIES);
 
         setCities(new Set(list));
+        setLetterCounts(counts);
         setStartLetter(eligible[Math.floor(Math.random() * eligible.length)]);
       })
       .catch(() => {
@@ -52,16 +69,19 @@ export default function Game() {
     };
   }, []);
 
+  // Derived, not stored: the moves list is the single source of truth.
+  const last = moves[moves.length - 1];
+  const required = last ? nextLetter(last.normalised, letterCounts) : startLetter;
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!cities || !startLetter) return;
+    if (!cities || !required) return;
     const city = input.trim();
     if (!city) return;
     const normalised = normalise(city);
 
-    // Until Step 4 adds the chain, every city must start with the start letter.
-    if (normalised && normalised[0] !== startLetter) {
-      setError(`"${city}" doesn't start with ${startLetter.toUpperCase()}.`);
+    if (normalised && normalised[0] !== required) {
+      setError(`"${city}" doesn't start with ${required.toUpperCase()}.`);
       return;
     }
     // Checked before "not found" so a manually accepted city (Step 5) can't be added twice.
@@ -85,15 +105,22 @@ export default function Game() {
   if (loadError) {
     return <main className="p-10 text-center">Couldn&apos;t load the city list. Try reloading.</main>;
   }
-  if (!cities || !startLetter) {
+  if (!cities || !required) {
     return <main className="p-10 text-center text-zinc-500">Loading…</main>;
   }
+
+  const lastLetter = last?.normalised.at(-1);
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-6 px-4 py-10">
       <div className="text-center">
-        <p className="text-sm text-zinc-500">Start with the letter</p>
-        <p className="text-8xl font-bold uppercase">{startLetter}</p>
+        <p className="text-sm text-zinc-500">{last ? "Next letter" : "Start with the letter"}</p>
+        <p className="text-8xl font-bold uppercase">{required}</p>
+        {last && lastLetter !== required && (
+          <p className="text-sm text-zinc-500">
+            &quot;{last.city}&quot; ends in {lastLetter?.toUpperCase()}, so the letter steps back.
+          </p>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-2">
