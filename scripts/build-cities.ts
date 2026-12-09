@@ -30,6 +30,12 @@ for (const line of readFileSync(INPUT, "utf8").split("\n")) {
 const sorted = [...names].sort();
 writeFileSync(OUTPUT, JSON.stringify(sorted));
 
+// How many names start with each letter. The app imports this tiny file (instead of
+// loading all of cities.json) for the start-letter pool and the next-letter skip rule.
+const counts: Record<string, number> = {};
+for (const n of sorted) counts[n[0]] = (counts[n[0]] ?? 0) + 1;
+writeFileSync("src/lib/letter-counts.json", JSON.stringify(counts) + "\n");
+
 const kb = (statSync(OUTPUT).size / 1024).toFixed(0);
 console.log(`Names: ${sorted.length}`);
 console.log(`File size: ${kb} KB`);

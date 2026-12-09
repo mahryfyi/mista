@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { normalise } from "@/lib/normalise";
+// Tiny (26 numbers), written by scripts/build-cities.ts. Safe to bundle, unlike cities.json.
+import letterCountsJson from "@/lib/letter-counts.json";
 
 // One entry per city typed. Shape follows the v2 notes in plan.md.
 type Move = {
@@ -13,6 +15,8 @@ type Move = {
 };
 
 type Saved = { startLetter: string; moves: Move[] };
+
+const letterCounts: Record<string, number> = letterCountsJson;
 
 // A start letter must have at least this many cities in the dataset.
 const START_MIN_CITIES = 200;
@@ -26,16 +30,19 @@ const STORAGE_KEY = "cities-game-save";
 
 // Last letter of the city; if that letter is skipped or too rare, step back one
 // letter and repeat. ("climax" -> x is skipped -> a)
-function nextLetter(normalised: string, counts: Record<string, number>): string {
+function nextLetter(normalised: string): string {
   for (let i = normalised.length - 1; i >= 0; i--) {
     const l = normalised[i];
-    if (!SKIP_LETTERS.includes(l) && (counts[l] ?? 0) >= NEXT_MIN_CITIES) return l;
+    if (!SKIP_LETTERS.includes(l) && (letterCounts[l] ?? 0) >= NEXT_MIN_CITIES) return l;
   }
   return normalised[normalised.length - 1]; // every letter was skipped: give up stepping back
 }
 
-function pickStartLetter(counts: Record<string, number>): string {
-  const eligible = Object.keys(counts).filter((l) => counts[l] >= START_MIN_CITIES);
+function pickStartLetter(): string {
+  // Skipped letters can't be chained to, so they shouldn't start a game either.
+  const eligible = Object.keys(letterCounts).filter(
+    (l) => letterCounts[l] >= START_MIN_CITIES && !SKIP_LETTERS.includes(l),
+  );
   return eligible[Math.floor(Math.random() * eligible.length)];
 }
 
@@ -61,46 +68,56 @@ function loadSaved(): Saved | null {
   return null;
 }
 
+type Lookup = "found" | "not-found" | "unavailable";
+
+// Main check: our own /api/city route (which asks GeoNames). "unavailable" covers every
+// way it can fail: no username set, rate limit, offline.
+async function lookupOnline(city: string): Promise<Lookup> {
+  try {
+    const res = await fetch(`/api/city?q=${encodeURIComponent(city)}`);
+    if (!res.ok) return "unavailable";
+    const data = await res.json();
+    return data.found ? "found" : "not-found";
+  } catch {
+    return "unavailable";
+  }
+}
+
+// Backup: the 6.5 MB local list, fetched only the first time the online check fails,
+// then kept for the rest of the session. A failed fetch isn't cached, so it can retry.
+let backupPromise: Promise<Set<string> | null> | null = null;
+function loadBackup(): Promise<Set<string> | null> {
+  backupPromise ??= fetch("/cities.json")
+    .then((res) => {
+      if (!res.ok) throw new Error(String(res.status));
+      return res.json() as Promise<string[]>;
+    })
+    .then((list) => new Set(list))
+    .catch(() => {
+      backupPromise = null;
+      return null;
+    });
+  return backupPromise;
+}
+
 export default function Game() {
-  const [cities, setCities] = useState<Set<string> | null>(null);
-  const [letterCounts, setLetterCounts] = useState<Record<string, number>>({});
-  const [loadError, setLoadError] = useState(false);
   const [startLetter, setStartLetter] = useState<string | null>(null);
   const [moves, setMoves] = useState<Move[]>([]);
   const [input, setInput] = useState("");
   // canAccept = offer "Accept anyway" (only for "not in the city list").
   const [error, setError] = useState<{ text: string; canAccept: boolean } | null>(null);
+  // Text shown while a check is running; null when idle.
+  const [status, setStatus] = useState<string | null>(null);
 
-  // Load the city list once, in the browser. Not `import`ed, so it stays out
-  // of the page's JavaScript bundle. The saved game and the random start letter
-  // are handled here too (after mount) so the server HTML and first browser
-  // render always agree.
+  // Restore the saved game, or pick a start letter. Must happen after mount: the
+  // server has no localStorage, and Math.random would differ between server HTML
+  // and the browser's first render (hydration mismatch).
   useEffect(() => {
-    let cancelled = false;
-    fetch("/cities.json")
-      .then((res) => {
-        if (!res.ok) throw new Error(String(res.status));
-        return res.json() as Promise<string[]>;
-      })
-      .then((list) => {
-        if (cancelled) return;
-
-        // How many cities start with each letter?
-        const counts: Record<string, number> = {};
-        for (const name of list) counts[name[0]] = (counts[name[0]] ?? 0) + 1;
-
-        const saved = loadSaved();
-        setCities(new Set(list));
-        setLetterCounts(counts);
-        if (saved) setMoves(saved.moves);
-        setStartLetter(saved ? saved.startLetter : pickStartLetter(counts));
-      })
-      .catch(() => {
-        if (!cancelled) setLoadError(true);
-      });
-    return () => {
-      cancelled = true;
-    };
+    const saved = loadSaved();
+    /* eslint-disable react-hooks/set-state-in-effect */
+    if (saved) setMoves(saved.moves);
+    setStartLetter(saved ? saved.startLetter : pickStartLetter());
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
   // Save after every change. Waits for startLetter so it can't overwrite a
@@ -112,7 +129,7 @@ export default function Game() {
 
   // Derived, not stored: the moves list is the single source of truth.
   const last = moves[moves.length - 1];
-  const required = last ? nextLetter(last.normalised, letterCounts) : startLetter;
+  const required = last ? nextLetter(last.normalised) : startLetter;
 
   function addMove(city: string, normalised: string, manual: boolean) {
     setError(null);
@@ -123,9 +140,9 @@ export default function Game() {
     setInput("");
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!cities || !required) return;
+    if (!required || status) return;
     const city = input.trim();
     if (!city) return;
     const normalised = normalise(city);
@@ -139,11 +156,27 @@ export default function Game() {
       setError({ text: `"${city}" has already been used.`, canAccept: false });
       return;
     }
-    if (!normalised || !cities.has(normalised)) {
-      setError({ text: `"${city}" isn't in the city list.`, canAccept: normalised !== "" });
+    if (!normalised) {
+      setError({ text: `"${city}" isn't in the city list.`, canAccept: false });
       return;
     }
 
+    // Ask GeoNames first; if that can't answer, use the local list as a backup.
+    setError(null);
+    setStatus("Checking online…");
+    let result = await lookupOnline(city);
+    if (result === "unavailable") {
+      setStatus("Online check unavailable, using the offline list…");
+      const backup = await loadBackup();
+      result = backup ? (backup.has(normalised) ? "found" : "not-found") : "unavailable";
+    }
+    setStatus(null);
+
+    if (result !== "found") {
+      const why = result === "unavailable" ? " (couldn't check online)" : "";
+      setError({ text: `"${city}" isn't in the city list${why}.`, canAccept: true });
+      return;
+    }
     addMove(city, normalised, false);
   }
 
@@ -161,13 +194,10 @@ export default function Game() {
     setMoves([]);
     setInput("");
     setError(null);
-    setStartLetter(pickStartLetter(letterCounts));
+    setStartLetter(pickStartLetter());
   }
 
-  if (loadError) {
-    return <main className="p-10 text-center">Couldn&apos;t load the city list. Try reloading.</main>;
-  }
-  if (!cities || !required) {
+  if (!required) {
     return <main className="p-10 text-center text-zinc-500">Loading…</main>;
   }
 
@@ -194,8 +224,10 @@ export default function Game() {
           }}
           placeholder="Type a city, press Enter"
           autoFocus
+          readOnly={status !== null}
           className="w-full rounded-lg border border-zinc-400 bg-transparent px-4 py-3 text-2xl"
         />
+        {status && <p className="text-zinc-500">{status}</p>}
         {error && (
           <div className="flex items-center justify-between gap-3">
             <p className="text-red-500">{error.text}</p>
@@ -229,7 +261,8 @@ export default function Game() {
       <button
         type="button"
         onClick={newGame}
-        className="self-center rounded border border-zinc-400 px-4 py-2 text-sm"
+        disabled={status !== null}
+        className="self-center rounded border border-zinc-400 px-4 py-2 text-sm disabled:opacity-50"
       >
         New game
       </button>
