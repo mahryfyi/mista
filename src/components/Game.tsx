@@ -64,6 +64,11 @@ export default function Game() {
       setError(`"${city}" doesn't start with ${startLetter.toUpperCase()}.`);
       return;
     }
+    // Checked before "not found" so a manually accepted city (Step 5) can't be added twice.
+    if (moves.some((m) => m.normalised === normalised)) {
+      setError(`"${city}" has already been used.`);
+      return;
+    }
     if (!normalised || !cities.has(normalised)) {
       setError(`"${city}" isn't in the city list.`);
       return;
