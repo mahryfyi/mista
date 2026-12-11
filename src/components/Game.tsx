@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { normalise } from "@/lib/normalise";
-// Tiny (26 numbers), written by scripts/build-cities.ts. Safe to bundle, unlike cities.json.
-import letterCountsJson from "@/lib/letter-counts.json";
+import { isRepeat, nextLetter, startLetter as pickStartLetter } from "@/lib/rules";
 
 // One entry per city typed. Shape follows the v2 notes in plan.md.
 type Move = {
@@ -16,35 +15,7 @@ type Move = {
 
 type Saved = { startLetter: string; moves: Move[] };
 
-const letterCounts: Record<string, number> = letterCountsJson;
-
-// A start letter must have at least this many cities in the dataset.
-const START_MIN_CITIES = 200;
-
-// Chain rule: letters never required as the next letter.
-const SKIP_LETTERS = ["x", "q"];
-// ...and so are letters that start fewer cities than this in the dataset.
-const NEXT_MIN_CITIES = 20;
-
 const STORAGE_KEY = "cities-game-save";
-
-// Last letter of the city; if that letter is skipped or too rare, step back one
-// letter and repeat. ("climax" -> x is skipped -> a)
-function nextLetter(normalised: string): string {
-  for (let i = normalised.length - 1; i >= 0; i--) {
-    const l = normalised[i];
-    if (!SKIP_LETTERS.includes(l) && (letterCounts[l] ?? 0) >= NEXT_MIN_CITIES) return l;
-  }
-  return normalised[normalised.length - 1]; // every letter was skipped: give up stepping back
-}
-
-function pickStartLetter(): string {
-  // Skipped letters can't be chained to, so they shouldn't start a game either.
-  const eligible = Object.keys(letterCounts).filter(
-    (l) => letterCounts[l] >= START_MIN_CITIES && !SKIP_LETTERS.includes(l),
-  );
-  return eligible[Math.floor(Math.random() * eligible.length)];
-}
 
 // The saved game, or null if there isn't one or it looks broken.
 // Only call this from an effect: the server has no localStorage.
@@ -152,7 +123,7 @@ export default function Game() {
       return;
     }
     // Checked before "not found" so a manually accepted city can't be added twice.
-    if (moves.some((m) => m.normalised === normalised)) {
+    if (isRepeat(moves, normalised)) {
       setError({ text: `"${city}" has already been used.`, canAccept: false });
       return;
     }
