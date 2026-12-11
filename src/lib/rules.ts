@@ -31,9 +31,19 @@ export function nextLetter(normalised: string): string {
   return normalised[normalised.length - 1]; // every letter was skipped: give up stepping back
 }
 
-// Has this normalised name been played already?
-export function isRepeat(moves: { normalised: string }[], normalised: string): boolean {
+// Has this normalised name been played already? (Passes have no name: they never match.)
+export function isRepeat(moves: { normalised?: string | null }[], normalised: string): boolean {
   return moves.some((m) => m.normalised === normalised);
+}
+
+// The letter the next city must start with: derived from the last city played, never stored.
+// A pass has no city, so it leaves the letter where it was. No city yet: the start letter.
+export function requiredLetter(start: string, moves: { normalised?: string | null }[]): string {
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const normalised = moves[i].normalised;
+    if (normalised) return nextLetter(normalised);
+  }
+  return start;
 }
 
 // Who plays next: the player seated after whoever played last, wrapping round. With no

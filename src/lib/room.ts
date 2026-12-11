@@ -33,3 +33,15 @@ export type Stored = { playerId: string; token: string };
 export const storageKey = (code: string) => `cities:room:${code}`;
 
 export type Player = { id: string; name: string; seat: number };
+
+// One row of the moves table. A pass has no city, so those fields are null.
+export type Move = {
+  seq: number; // 1, 2, 3... per room
+  player_id: string; // whose turn it was (a skipped player's pass is recorded as theirs)
+  kind: "city" | "pass";
+  city: string | null;
+  normalised: string | null;
+  letter: string | null;
+  manual: boolean;
+  at: string;
+};

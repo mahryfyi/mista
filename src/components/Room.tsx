@@ -2,17 +2,27 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import RoomPlay from "@/components/RoomPlay";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import {
   NAME_MAX,
   cleanCode,
   cleanName,
   storageKey,
+  type Move,
   type Player,
   type Stored,
 } from "@/lib/room";
+import { requiredLetter, whoseTurn } from "@/lib/rules";
 
-// A room: join it (if you haven't), see the code, share it, watch players arrive live.
+// Merge by move number: an update that arrives twice (live AND fetched) is simply ignored.
+function mergeMoves(prev: Move[], incoming: Move[]): Move[] {
+  const bySeq = new Map(prev.map((m) => [m.seq, m]));
+  for (const m of incoming) bySeq.set(m.seq, m);
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+// A room: join it (if you haven't), see the code, share it, play, watch players and moves arrive live.
 export default function Room({ code }: { code: string }) {
   // An impossible code (wrong length, has O/I/L...) can't be a room: never ask the database.
   const validCode = cleanCode(code) !== null;
@@ -22,6 +32,8 @@ export default function Room({ code }: { code: string }) {
     validCode ? "loading" : "not-found",
   );
   const [players, setPlayers] = useState<Player[]>([]);
+  const [moves, setMoves] = useState<Move[]>([]);
+  const [startLetter, setStartLetter] = useState<string | null>(null);
 
   const [name, setName] = useState("");
   const [joining, setJoining] = useState(false);
@@ -42,8 +54,9 @@ export default function Room({ code }: { code: string }) {
     setMe(stored);
   }, [code]);
 
-  // Live player list. Subscribe FIRST, fetch once the subscription is live, and merge by id,
-  // so a player who joins in between can't be missed (and duplicates are harmless).
+  // Live players and moves. Subscribe FIRST, fetch once the subscription is live, and merge
+  // (players by id, moves by seq), so anything that happens in between can't be missed and
+  // duplicates are harmless.
   useEffect(() => {
     if (!validCode) return;
     const supabase = supabaseBrowser();
@@ -58,19 +71,23 @@ export default function Room({ code }: { code: string }) {
     }
 
     async function load() {
-      const room = await supabase.from("rooms").select("code").eq("code", code).maybeSingle();
+      const [room, list, played] = await Promise.all([
+        supabase.from("rooms").select("start_letter").eq("code", code).maybeSingle(),
+        supabase.from("players").select("id, name, seat").eq("room_code", code).order("seat"),
+        supabase
+          .from("moves")
+          .select("seq, player_id, kind, city, normalised, letter, manual, at")
+          .eq("room_code", code)
+          .order("seq"),
+      ]);
       if (cancelled) return;
       if (!room.data) {
         setStatus("not-found");
         return;
       }
-      const list = await supabase
-        .from("players")
-        .select("id, name, seat")
-        .eq("room_code", code)
-        .order("seat");
-      if (cancelled) return;
+      setStartLetter(room.data.start_letter);
       merge(list.data ?? []);
+      setMoves((prev) => mergeMoves(prev, (played.data ?? []) as Move[]));
       setStatus("ready");
     }
 
@@ -80,6 +97,11 @@ export default function Room({ code }: { code: string }) {
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "players", filter: `room_code=eq.${code}` },
         (payload) => merge([payload.new as Player]),
+      )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "moves", filter: `room_code=eq.${code}` },
+        (payload) => setMoves((prev) => mergeMoves(prev, [payload.new as Move])),
       )
       .subscribe((s) => {
         // Also loads if live updates fail, so the page still works (just without live updates).
@@ -158,9 +180,13 @@ export default function Room({ code }: { code: string }) {
     );
   }
 
-  if (me === undefined || status === "loading") {
+  if (me === undefined || status === "loading" || startLetter === null) {
     return <main className="p-10 text-center text-zinc-500">Loading…</main>;
   }
+
+  // Derived from the moves, never stored: whose turn it is and which letter is needed.
+  const turn = whoseTurn(players, moves);
+  const required = requiredLetter(startLetter, moves);
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-6 px-4 py-10">
@@ -202,14 +228,32 @@ export default function Room({ code }: { code: string }) {
         </form>
       )}
 
+      {me && (
+        <RoomPlay
+          code={code}
+          me={me}
+          players={players}
+          moves={moves}
+          turn={turn}
+          required={required}
+          onMove={(m) => setMoves((prev) => mergeMoves(prev, [m]))}
+        />
+      )}
+
       <div>
         <h2 className="mb-2 text-sm text-zinc-500">Players ({players.length})</h2>
         <ol className="flex flex-col gap-1">
           {players.map((p) => (
-            <li key={p.id} className="flex items-center gap-3 text-lg">
-              <span className="w-8 text-right text-zinc-500">{p.seat + 1}.</span>
+            <li
+              key={p.id}
+              className={`flex items-center gap-3 text-lg ${turn?.id === p.id ? "font-bold" : ""}`}
+            >
+              <span className="w-8 text-right font-normal text-zinc-500">{p.seat + 1}.</span>
               <span>{p.name}</span>
-              {me?.playerId === p.id && <span className="text-sm text-zinc-500">(you)</span>}
+              {me?.playerId === p.id && (
+                <span className="text-sm font-normal text-zinc-500">(you)</span>
+              )}
+              {turn?.id === p.id && <span className="text-sm font-normal text-zinc-500">← up</span>}
             </li>
           ))}
         </ol>
