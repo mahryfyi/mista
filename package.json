@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "build:cities": "tsx scripts/build-cities.ts"
+    "build:cities": "tsx scripts/build-cities.ts",
+    "probe:places": "tsx --conditions=react-server --env-file=.env.local scripts/probe-places.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
