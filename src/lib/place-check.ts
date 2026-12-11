@@ -87,8 +87,10 @@ export type Verdict =
   | { result: "alias"; spelling: string; why: string };
 
 // A name also passes if a place this big has it as its main or ASCII name. This is a GUESS
-// from a small sample (it saves names like "Frankfurt"); scripts/probe-places.ts tests it.
-export const SIZEABLE = 100_000;
+// from a small sample; scripts/probe-places.ts tests it. 100,000 was too low: Odessa, Texas
+// (pop 114,428) let "Odessa" through as correct instead of "Odesa". It does not rescue
+// "Frankfurt" either (the biggest place called that is Frankfurt (Oder), pop 57,107).
+export const SIZEABLE = 150_000;
 
 // "Main name" = the English display name or the ASCII name. Not toponymName: for Cologne that
 // is "Köln", which would make the local spelling count as correct.
