@@ -109,8 +109,16 @@ export default function Room({ code }: { code: string }) {
         if (s === "SUBSCRIBED" || s === "CHANNEL_ERROR" || s === "TIMED_OUT") load();
       });
 
+    // Live updates sent while this tab was hidden (a locked phone) are lost for good: nothing
+    // asks for them again. So when the tab comes back, fetch everything. Merging makes it safe.
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") load();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       supabase.removeChannel(channel);
     };
   }, [code, validCode]);
