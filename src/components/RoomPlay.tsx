@@ -1,13 +1,36 @@
 "use client";
 
 import { useState } from "react";
+import { normalise } from "@/lib/normalise";
 import type { Move, Player, Stored } from "@/lib/room";
 
 type Problem = { text: string; canAccept: boolean };
 
 // The server answers with a code; this turns it into the same wording v1 used.
-function describe(error: string, city: string, required: string, canAccept: boolean): Problem {
+// `spelling` only comes with "alias": the correct spelling of what was typed.
+function describe(
+  error: string,
+  city: string,
+  required: string,
+  canAccept: boolean,
+  spelling?: string,
+): Problem {
   switch (error) {
+    case "alias": {
+      // Never offer Accept anyway here: it would be a way round the rule.
+      const intro = "Almost there, but not quite.";
+      if (!spelling) return { text: `${intro} "${city}" is another name for a place.`, canAccept: false };
+      // The correct spelling can start with a different letter (Gamburg -> Hamburg when G is
+      // needed). Say so, or the retry fails on the letter with no explanation.
+      const first = normalise(spelling)[0];
+      if (first && first !== required.toLowerCase()) {
+        return {
+          text: `${intro} It's spelled ${spelling}, which starts with ${first.toUpperCase()}, not ${required.toUpperCase()}. Try another city.`,
+          canAccept: false,
+        };
+      }
+      return { text: `${intro} It's spelled ${spelling}.`, canAccept: false };
+    }
     case "wrong-letter":
       return { text: `"${city}" doesn't start with ${required.toUpperCase()}.`, canAccept: false };
     case "already-used":
@@ -32,7 +55,9 @@ function describe(error: string, city: string, required: string, canAccept: bool
   }
 }
 
-type Reply = { move: Move } | { error: string; required?: string; canAccept: boolean };
+type Reply =
+  | { move: Move }
+  | { error: string; required?: string; canAccept: boolean; spelling?: string };
 
 // The playing part of a room. The server judges every move; this only sends them and shows the result.
 export default function RoomPlay({
@@ -73,7 +98,12 @@ export default function RoomPlay({
       });
       const data = await res.json();
       if (res.ok) return { move: data.move as Move };
-      return { error: String(data.error), required: data.required, canAccept: data.canAccept === true };
+      return {
+        error: String(data.error),
+        required: data.required,
+        canAccept: data.canAccept === true,
+        spelling: typeof data.spelling === "string" ? data.spelling : undefined,
+      };
     } catch {
       return { error: "network", canAccept: false };
     } finally {
@@ -89,7 +119,7 @@ export default function RoomPlay({
       onMove(reply.move);
       setInput("");
     } else {
-      setProblem(describe(reply.error, city, reply.required ?? required, reply.canAccept));
+      setProblem(describe(reply.error, city, reply.required ?? required, reply.canAccept, reply.spelling));
     }
   }
 
