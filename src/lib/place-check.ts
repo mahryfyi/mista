@@ -145,8 +145,10 @@ export async function lookupBackup(normalised: string): Promise<Lookup> {
   return set.has(normalised) ? "found" : "not-found";
 }
 
-// The full v1 check: GeoNames decides if it can; only if it can't answer, the local list does.
-export async function checkPlace(city: string, normalised: string): Promise<Lookup> {
-  const online = await lookupGeoNames(city);
-  return online === "unavailable" ? lookupBackup(normalised) : online;
+// The room check (v2.1): GeoNames decides if it can, and can say "alias". Only if it can't
+// answer does the local list take over. That list holds names only, so it can't spot aliases.
+export async function checkSpelling(city: string, normalised: string): Promise<Verdict> {
+  const online = await lookupVerdict(city);
+  if (online.result !== "unavailable") return online;
+  return { result: await lookupBackup(normalised), why: "from the local backup list" };
 }
