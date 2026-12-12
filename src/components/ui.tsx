@@ -10,12 +10,15 @@ export const inputClass =
 // The Mista mark and name, on the home and join screens.
 export function BrandHeader() {
   return (
-    <header className="flex min-h-10 items-center gap-2.5 pt-2">
-      {/* The favicon drawing from the design file: white globe on black, made to read small. */}
-      <Image src="/logo.svg" alt="" width={32} height={32} loading="eager" className="size-9 shrink-0 rounded-lg" />
-      <span className="flex flex-col leading-tight">
-        <span className="text-label-lg">Mista</span>
-        <span className="text-body-sm text-fg-secondary">Name cities</span>
+    <header className="flex min-h-10 items-center gap-2 pt-2">
+      {/* The app icon at 36 px, as drawn in the design file's home frame. The globe keeps its own size; the frame's
+          0.9 px border is 1 px here, because browsers round 0.9 down to half. */}
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-[7.2px] border border-(--palette-neutral-700) bg-action-secondary">
+        <Image src="/logo.svg" alt="" width={24.3144} height={24.5022} loading="eager" className="h-auto w-auto max-w-none" />
+      </span>
+      <span className="flex flex-col">
+        <span className="text-label-md">Mista</span>
+        <span className="text-label-sm text-fg-secondary">Name cities</span>
       </span>
     </header>
   );
