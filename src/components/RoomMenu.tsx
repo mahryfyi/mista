@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, IconButton } from "@mahry/ds";
 import { Menu } from "lucide-react";
+import Sheet from "@/components/Sheet";
 import type { Move, Player, Stored } from "@/lib/room";
 import { activePlayers, hostOf, whoseTurn, winnerOf } from "@/lib/rules";
 
@@ -33,13 +34,6 @@ export default function RoomMenu({
   const [view, setView] = useState<View>("closed");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
-
-  // <dialog> traps focus and closes on Escape by itself; this only keeps it in step with `view`.
-  useEffect(() => {
-    if (view === "closed") dialog.current?.close();
-    else if (!dialog.current?.open) dialog.current?.showModal();
-  }, [view]);
 
   const active = activePlayers(players);
   const host = hostOf(players);
@@ -97,15 +91,7 @@ export default function RoomMenu({
         onClick={() => open("options")}
         icon={<Menu aria-hidden="true" className="size-full" />}
       />
-      <dialog
-        ref={dialog}
-        onClose={() => setView("closed")}
-        // A click on the dimmed backdrop lands on the dialog itself: close.
-        onClick={(e) => e.target === dialog.current && setView("closed")}
-        aria-labelledby="room-menu-title"
-        className="mx-auto mb-0 mt-auto w-full max-w-md rounded-t-2xl bg-container-high p-0 text-fg-primary backdrop:bg-black/45"
-      >
-        <div className="flex flex-col gap-3 px-5 py-6">
+      <Sheet open={view !== "closed"} onDismiss={() => setView("closed")} labelledBy="room-menu-title">
           {view === "options" && (
             <>
               <h2 id="room-menu-title" className="font-heading text-heading-sm">
@@ -155,8 +141,7 @@ export default function RoomMenu({
               )}
             </>
           )}
-        </div>
-      </dialog>
+      </Sheet>
     </>
   );
 }

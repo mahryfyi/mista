@@ -82,12 +82,12 @@ export async function deleteRoom(code: string) {
   await supabaseAdmin().from("rooms").delete().eq("code", code); // players/moves cascade
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const fail = (error: string, status: number, extra: object = {}) =>
   Response.json({ error, ...extra }, { status });
 
-function tokensMatch(a: string, b: string): boolean {
+export function tokensMatch(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
@@ -136,4 +136,19 @@ export async function endIfWon(
     .eq("code", code)
     .is("ended_at", null);
   if (error) console.error("endIfWon: update failed:", error.message);
+}
+
+// The device that asked for a seat proves it with the secret it was given.
+// Returns the request if the secret is right, else null.
+export async function findOwnRequest(code: string, body: unknown) {
+  const { requestId, secret } = (body ?? {}) as { requestId?: unknown; secret?: unknown };
+  if (typeof requestId !== "string" || !UUID.test(requestId) || typeof secret !== "string") return null;
+
+  const db = supabaseAdmin();
+  const [request, saved] = await Promise.all([
+    db.from("rejoin_requests").select("id, player_id, status").eq("id", requestId).eq("room_code", code).maybeSingle(),
+    db.from("rejoin_secrets").select("secret").eq("request_id", requestId).maybeSingle(),
+  ]);
+  if (!request.data || !saved.data || !tokensMatch(saved.data.secret, secret)) return null;
+  return request.data;
 }

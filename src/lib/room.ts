@@ -46,3 +46,11 @@ export type Move = {
   manual: boolean;
   at: string;
 };
+
+// Asking for a lost seat back. claiming/claimed: the new device is taking, or has taken, the seat.
+export type RejoinStatus = "pending" | "approved" | "claiming" | "claimed" | "declined" | "cancelled";
+export type RejoinRequest = { id: string; player_id: string; status: RejoinStatus; created_at: string };
+
+// What the asking device remembers, so a reload keeps waiting.
+export type Asking = { requestId: string; secret: string; playerId: string };
+export const rejoinKey = (code: string) => `cities:rejoin:${code}`;

@@ -5,20 +5,24 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, IconButton } from "@mahry/ds";
 import { ArrowLeft, UserPlus } from "lucide-react";
+import ApproveRejoin from "@/components/ApproveRejoin";
 import EndedGame from "@/components/EndedGame";
+import JoinScreen from "@/components/JoinScreen";
 import Lobby from "@/components/Lobby";
+import LostSeat from "@/components/LostSeat";
 import PlayerGrid from "@/components/PlayerGrid";
+import RejoinWaiting from "@/components/RejoinWaiting";
 import RoomMenu from "@/components/RoomMenu";
 import RoomPlay from "@/components/RoomPlay";
-import { BrandHeader, inputClass, screenClass } from "@/components/ui";
+import { screenClass } from "@/components/ui";
+import useRejoin from "@/components/useRejoin";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import {
-  NAME_MAX,
   cleanCode,
-  cleanName,
   storageKey,
   type Move,
   type Player,
+  type RejoinRequest,
   type Stored,
 } from "@/lib/room";
 import { activePlayers, hostOf, requiredLetter, turnStartedAt, whoseTurn } from "@/lib/rules";
@@ -52,10 +56,13 @@ export default function Room({ code }: { code: string }) {
   const [moves, setMoves] = useState<Move[]>([]);
   const [room, setRoom] = useState<RoomState | null>(null);
 
-  const [name, setName] = useState("");
+  const [requests, setRequests] = useState<RejoinRequest[]>([]);
+
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const [lost, setLost] = useState(false); // this device's key has been replaced
+  const [welcomeAt, setWelcomeAt] = useState<number | null>(null); // moves played when rejoined
 
   // Who am I in this room? Only the browser knows.
   useEffect(() => {
@@ -101,8 +108,21 @@ export default function Room({ code }: { code: string }) {
       }));
     }
 
+    // A request only moves forward too.
+    const rank = { pending: 0, approved: 1, claiming: 2, claimed: 3, declined: 4, cancelled: 4 };
+    function mergeRequests(incoming: RejoinRequest[]) {
+      setRequests((prev) => {
+        const byId = new Map(prev.map((r) => [r.id, r]));
+        for (const r of incoming) {
+          const old = byId.get(r.id);
+          if (!old || rank[r.status] >= rank[old.status]) byId.set(r.id, r);
+        }
+        return [...byId.values()];
+      });
+    }
+
     async function load() {
-      const [room, list, played] = await Promise.all([
+      const [room, list, played, asks] = await Promise.all([
         supabase.from("rooms").select("start_letter, started_at, ended_at, ended_by").eq("code", code).maybeSingle(),
         supabase.from("players").select("id, name, seat, left_at").eq("room_code", code).order("seat"),
         supabase
@@ -110,6 +130,7 @@ export default function Room({ code }: { code: string }) {
           .select("seq, player_id, kind, city, normalised, letter, manual, at")
           .eq("room_code", code)
           .order("seq"),
+        supabase.from("rejoin_requests").select("id, player_id, status, created_at").eq("room_code", code),
       ]);
       if (cancelled) return;
       if (!room.data) {
@@ -119,6 +140,7 @@ export default function Room({ code }: { code: string }) {
       mergeRoom(room.data);
       merge(list.data ?? []);
       setMoves((prev) => mergeMoves(prev, (played.data ?? []) as Move[]));
+      mergeRequests((asks.data ?? []) as RejoinRequest[]);
       setStatus("ready");
     }
 
@@ -144,6 +166,13 @@ export default function Room({ code }: { code: string }) {
         { event: "UPDATE", schema: "public", table: "rooms", filter: `code=eq.${code}` },
         (payload) => mergeRoom(payload.new as RoomState),
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "rejoin_requests", filter: `room_code=eq.${code}` },
+        (payload) => {
+          if (payload.eventType !== "DELETE") mergeRequests([payload.new as RejoinRequest]);
+        },
+      )
       .subscribe((s) => {
         // Also loads if live updates fail, so the page still works (just without live updates).
         // Runs again after a reconnect, which refetches anything missed.
@@ -164,14 +193,43 @@ export default function Room({ code }: { code: string }) {
     };
   }, [code, validCode]);
 
-  async function join(e: React.FormEvent) {
-    e.preventDefault();
-    if (joining) return;
-    const clean = cleanName(name);
-    if (!clean) {
-      setError("Type your name (1–20 characters).");
-      return;
+  const rejoin = useRejoin(code, requests, (stored) => {
+    localStorage.setItem(storageKey(code), JSON.stringify(stored));
+    setMe(stored);
+    setLost(false);
+    setWelcomeAt(moves.length);
+  });
+
+  // Is my key still good? Asked on arrival, when the tab comes back, and when my seat is claimed.
+  const claims = requests.filter((r) => r.player_id === me?.playerId && r.status === "claimed").length;
+  useEffect(() => {
+    if (!me || !validCode) return;
+    let cancelled = false;
+    async function check() {
+      try {
+        const res = await fetch(`/api/rooms/${code}/seat`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(me),
+        });
+        if (!cancelled && (res.ok || res.status === 401)) setLost(res.status === 401);
+      } catch {
+        // offline: keep what we had
+      }
     }
+    check();
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") check();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [code, validCode, me, claims]);
+
+  async function join(clean: string) {
+    if (joining) return;
     setJoining(true);
     setError(null);
     let problem: string | null = null;
@@ -187,6 +245,8 @@ export default function Room({ code }: { code: string }) {
         const data = await res.json();
         const stored: Stored = { playerId: data.playerId, token: data.token };
         localStorage.setItem(storageKey(code), JSON.stringify(stored));
+        rejoin.cancel();
+        setLost(false);
         setMe(stored);
       } else {
         problem =
@@ -248,12 +308,23 @@ export default function Room({ code }: { code: string }) {
     );
   }
 
-  function leave() {
+  // Forget this device's seat (it has left, or the key is dead anyway).
+  function forgetSeat() {
     try {
       localStorage.removeItem(storageKey(code));
     } catch {
-      // can't forget it: the server has the leave, so this seat is dead either way
+      // can't forget it: the seat is unusable from here either way
     }
+  }
+
+  function leaveSeat() {
+    forgetSeat();
+    setLost(false);
+    setMe(null);
+  }
+
+  function leave() {
+    forgetSeat();
     router.push("/");
   }
 
@@ -267,45 +338,35 @@ export default function Room({ code }: { code: string }) {
     );
   }
 
+  // Asked for a seat back and not answered yet.
+  if (rejoin.waitingFor) {
+    return (
+      <RejoinWaiting
+        name={players.find((p) => p.id === rejoin.waitingFor)?.name ?? "?"}
+        others={present.filter((p) => p.id !== rejoin.waitingFor).map((p) => p.name)}
+        onCancel={rejoin.cancel}
+        onNewPlayer={() => {
+          rejoin.cancel();
+          leaveSeat();
+        }}
+      />
+    );
+  }
+
   // Not in this room (never joined, or left): the join screen.
   if (me === null || mine?.left_at) {
     return (
-      <main className={`${screenClass} gap-5`}>
-        <BrandHeader />
-        <h1 className="font-heading text-heading-md font-bold">Join room {code}</h1>
-        {present.length > 0 && (
-          <p className="text-body-sm text-fg-secondary">
-            Playing now: {present.map((p) => p.name).join(", ")}
-          </p>
-        )}
-        <form onSubmit={join} className="flex flex-col gap-3.5">
-          <label className="flex flex-col gap-1.5">
-            <span className="text-label-md">Your name</span>
-            <input
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setError(null);
-              }}
-              placeholder="e.g. Adam"
-              maxLength={NAME_MAX}
-              autoFocus
-              className={inputClass}
-            />
-          </label>
-          <Button
-            type="submit"
-            variant="secondary"
-            disabled={joining}
-            label={joining ? "Joining…" : "Join"}
-          />
-          {error && (
-            <p role="alert" className="text-body-sm text-fg-error">
-              {error}
-            </p>
-          )}
-        </form>
-      </main>
+      <JoinScreen
+        code={code}
+        players={present}
+        moves={moves}
+        started={room.started_at !== null}
+        notice={rejoin.notice}
+        joining={joining}
+        error={error}
+        onJoin={join}
+        onAsk={rejoin.ask}
+      />
     );
   }
 
@@ -331,15 +392,17 @@ export default function Room({ code }: { code: string }) {
     <main className={`${screenClass} flex-1`}>
       <RoomHeader code={code} players={present.length}>
         {invite()}
-        <RoomMenu
-          code={code}
-          me={me}
-          players={players}
-          moves={moves}
-          started={startedAt !== null}
-          onLeft={leave}
-          onEnded={(at) => setRoom({ ...room, ended_at: at, ended_by: me.playerId })}
-        />
+        {!lost && (
+          <RoomMenu
+            code={code}
+            me={me}
+            players={players}
+            moves={moves}
+            started={startedAt !== null}
+            onLeft={leave}
+            onEnded={(at) => setRoom({ ...room, ended_at: at, ended_by: me.playerId })}
+          />
+        )}
       </RoomHeader>
       {shareNote && (
         <p role="status" className="break-all text-right text-body-sm text-fg-secondary">
@@ -353,7 +416,20 @@ export default function Room({ code }: { code: string }) {
         </p>
       )}
 
-      {startedAt === null ? (
+      {welcomeAt === moves.length && !lost && (
+        <p role="status" className="rounded-xl bg-container-info px-4 py-3 text-body-sm">
+          You’re back in.{startedAt !== null && " Your lives and turn are as you left them."}
+        </p>
+      )}
+      {rejoin.notice && lost && (
+        <p role="alert" className="rounded-xl bg-container-info px-4 py-3 text-body-sm">
+          {rejoin.notice}
+        </p>
+      )}
+
+      {startedAt === null && lost ? (
+        <LostSeat name={mine?.name ?? "?"} onRejoin={() => rejoin.ask(me.playerId)} />
+      ) : startedAt === null ? (
         <Lobby
           code={code}
           me={me}
@@ -372,10 +448,14 @@ export default function Room({ code }: { code: string }) {
             turn={turn}
             required={required}
             since={new Date(turnStartedAt(startedAt, moves, players)).toISOString()}
+            lost={lost}
+            onRejoin={() => rejoin.ask(me.playerId)}
+            onBadToken={() => setLost(true)}
             onMove={(m) => setMoves((prev) => mergeMoves(prev, [m]))}
           />
         </>
       )}
+      {!lost && mine && <ApproveRejoin code={code} me={me} players={present} requests={requests} />}
     </main>
   );
 }

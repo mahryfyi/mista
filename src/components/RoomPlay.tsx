@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { Button, Card, IconButton } from "@mahry/ds";
 import { Clock3, Send } from "lucide-react";
 import History from "@/components/History";
+import LostSeat from "@/components/LostSeat";
 import SkipButton from "@/components/SkipButton";
 import { inputClass } from "@/components/ui";
 import { normalise } from "@/lib/normalise";
@@ -54,7 +55,7 @@ function describe(error: string, city: string, required: string, spelling?: stri
     case "stale":
       return { text: "Someone just played, try again." };
     case "bad-token":
-      return { text: "This room doesn't recognise you. Open it on the device you joined from." };
+      return { text: "This device has lost your seat." };
     case "network":
       return { text: "Couldn't reach the server. Try again." };
     default:
@@ -85,6 +86,9 @@ export default function RoomPlay({
   turn,
   required,
   since,
+  lost,
+  onRejoin,
+  onBadToken,
   onMove,
 }: {
   code: string;
@@ -94,6 +98,9 @@ export default function RoomPlay({
   turn: Player | undefined; // whose turn it is
   required: string; // the letter the next city must start with
   since: string; // when this turn began: the last move, or the start of the game
+  lost: boolean; // this device's key no longer works
+  onRejoin: () => void;
+  onBadToken: () => void; // the server refused the key
   onMove: (move: Move) => void; // hand back the accepted move so it shows at once
 }) {
   const [input, setInput] = useState("");
@@ -133,6 +140,7 @@ export default function RoomPlay({
       });
       const data = await res.json();
       if (res.ok) return { move: data.move as Move };
+      if (data.error === "bad-token") onBadToken();
       return {
         error: String(data.error),
         required: data.required,
@@ -241,7 +249,9 @@ export default function RoomPlay({
         </p>
       </Card>
 
-      {myTurn ? (
+      {lost ? (
+        <LostSeat name={nameOf(me.playerId)} onRejoin={onRejoin} />
+      ) : myTurn ? (
         <form
           onSubmit={(e) => {
             e.preventDefault();

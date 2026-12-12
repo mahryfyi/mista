@@ -114,3 +114,40 @@ end $$;
 alter table players add column if not exists left_at timestamptz;
 alter table rooms add column if not exists ended_at timestamptz;
 alter table rooms add column if not exists ended_by uuid references players (id) on delete set null;
+
+-- ---------- v3: rejoining a lost seat ----------
+-- rejoin_requests: "someone wants this seat back". Everyone can read it, so players can be asked;
+-- it holds no secrets. rejoin_secrets: proves who asked. No policies, so browsers never read it.
+
+create table if not exists rejoin_requests (
+  id         uuid primary key default gen_random_uuid(),
+  room_code  text not null references rooms (code) on delete cascade,
+  player_id  uuid not null references players (id) on delete cascade,  -- the seat asked for
+  status     text not null default 'pending'
+             check (status in ('pending', 'approved', 'declined', 'claiming', 'claimed', 'cancelled')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists rejoin_secrets (
+  request_id uuid primary key references rejoin_requests (id) on delete cascade,
+  secret     text not null
+);
+
+alter table rejoin_requests enable row level security;
+alter table rejoin_secrets  enable row level security;
+
+drop policy if exists "anyone can read rejoin requests" on rejoin_requests;
+create policy "anyone can read rejoin requests" on rejoin_requests for select using (true);
+
+grant select on rejoin_requests to anon, authenticated;
+grant all on rejoin_requests, rejoin_secrets to service_role;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'rejoin_requests'
+  ) then
+    alter publication supabase_realtime add table rejoin_requests;
+  end if;
+end $$;
