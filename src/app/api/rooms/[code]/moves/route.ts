@@ -1,16 +1,16 @@
 // POST /api/rooms/ABCD/moves
-//   { playerId, token, action: "city", city, manual? }   play a city
+//   { playerId, token, action: "city", city }            play a city
 //   { playerId, token, action: "pass" }                  pass your own turn
 //   { playerId, token, action: "skip", target }          pass on behalf of `target`, the stuck current player
 // -> { move } on success, { error, ... } otherwise. A rejected move costs nothing: just retry.
-//    An alias is { error: "alias", spelling } with status 422 and no canAccept.
+//    An alias is { error: "alias", spelling } with status 422.
 //
 // The server is the only writer, so every rule is checked here, in this order:
-// token -> turn -> letter -> already used -> real place and spelling (alias check always runs;
-// the real-place part is skipped when manual) -> insert.
+// token -> turn -> letter -> already used -> real place and spelling -> insert.
+// There is no way round the city check: `manual: true` (v2's "Accept anyway") is refused.
 import { timingSafeEqual } from "node:crypto";
 import { normalise } from "@/lib/normalise";
-import { checkSpelling, lookupVerdict } from "@/lib/place-check";
+import { checkSpelling } from "@/lib/place-check";
 import { cleanCode } from "@/lib/room";
 import { isRepeat, requiredLetter, whoseTurn } from "@/lib/rules";
 import { supabaseAdmin } from "@/lib/supabase-server";
@@ -38,6 +38,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ code: stri
     return fail("bad-token", 401);
   }
   if (action !== "city" && action !== "pass" && action !== "skip") return fail("bad-request", 400);
+  if (body.manual === true) return fail("bad-request", 400); // "Accept anyway" is gone
 
   // Everything the rules need, read together. A move that lands between this read and our
   // insert is caught by the unique (room_code, seq) constraint below.
@@ -79,18 +80,15 @@ export async function POST(request: Request, ctx: { params: Promise<{ code: stri
     const required = requiredLetter(room.data.start_letter, moves.data);
 
     if (normalised && normalised[0] !== required) return fail("wrong-letter", 422, { required });
-    // Before "not found", so a manually accepted city can't be added twice.
+    // Before "not found", so an old "manual" city can't be added twice.
     if (isRepeat(moves.data, normalised)) return fail("already-used", 422);
-    if (!normalised) return fail("not-found", 422, { canAccept: false });
+    if (!normalised) return fail("not-found", 422);
 
-    const manual = body.manual === true; // "Accept anyway": skips the real-place check, but not the alias rule
-    // An alias ("Kiev") is refused with the correct spelling, and never with canAccept, so
-    // Accept anyway can't be a way round the rule. A manual move still asks GeoNames once, only
-    // to catch this; if GeoNames can't answer, it goes through as before.
-    const verdict = manual ? await lookupVerdict(city) : await checkSpelling(city, normalised);
+    // An alias ("Kiev") is refused with the correct spelling.
+    const verdict = await checkSpelling(city, normalised);
     if (verdict.result === "alias") return fail("alias", 422, { spelling: verdict.spelling });
-    if (!manual && verdict.result !== "found") return fail(verdict.result, 422, { canAccept: true });
-    move = { kind: "city", city, normalised, letter: normalised[0], manual };
+    if (verdict.result !== "found") return fail(verdict.result, 422);
+    move = { kind: "city", city, normalised, letter: normalised[0], manual: false };
   } else {
     move = { kind: "pass", city: null, normalised: null, letter: null, manual: false };
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Divider } from "@mahry/ds";
 import { inputClass } from "@/components/ui";
@@ -13,6 +13,9 @@ export default function RoomEntry() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Next keeps this page alive while you're in a room. Coming back, the button must work again.
+  useEffect(() => () => setBusy(false), []);
 
   async function newRoom(e: React.FormEvent) {
     e.preventDefault();

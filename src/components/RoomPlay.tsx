@@ -1,66 +1,57 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button, Card, IconButton } from "@mahry/ds";
 import { Clock3, Send } from "lucide-react";
 import { inputClass } from "@/components/ui";
 import { normalise } from "@/lib/normalise";
 import type { Move, Player, Stored } from "@/lib/room";
 
-type Problem = { text: string; canAccept: boolean };
+// `spelling` is offered as a button; `usable` is false when it starts with the wrong letter.
+type Problem = { text: ReactNode; suggestion?: { spelling: string; usable: boolean } };
 
-// The server answers with a code; this turns it into the same wording v1 used.
+// The server answers with a code; this turns it into words.
 // `spelling` only comes with "alias": the correct spelling of what was typed.
-function describe(
-  error: string,
-  city: string,
-  required: string,
-  canAccept: boolean,
-  spelling?: string,
-): Problem {
+function describe(error: string, city: string, required: string, spelling?: string): Problem {
   switch (error) {
     case "alias": {
-      // Never offer Accept anyway here: it would be a way round the rule.
-      const intro = "Almost there, but not quite.";
-      if (!spelling) return { text: `${intro} "${city}" is another name for a place.`, canAccept: false };
+      if (!spelling) return { text: `"${city}" is another name for a place.` };
       // The correct spelling can start with a different letter (Gamburg -> Hamburg when G is
-      // needed). Say so, or the retry fails on the letter with no explanation.
+      // needed). Say so, and don't offer a button that would only fail.
       const first = normalise(spelling)[0];
-      if (first && first !== required.toLowerCase()) {
-        return {
-          text: `${intro} It's spelled ${spelling}, which starts with ${first.toUpperCase()}, not ${required.toUpperCase()}. Try another city.`,
-          canAccept: false,
-        };
-      }
-      return { text: `${intro} It's spelled ${spelling}.`, canAccept: false };
+      const usable = !first || first === required.toLowerCase();
+      return {
+        text: (
+          <>
+            Did you mean <b>{spelling}</b>?
+            {!usable && ` It starts with ${first.toUpperCase()}, not ${required.toUpperCase()}.`}
+          </>
+        ),
+        suggestion: { spelling, usable },
+      };
     }
     case "wrong-letter":
-      return { text: `"${city}" doesn't start with ${required.toUpperCase()}.`, canAccept: false };
+      return { text: `"${city}" doesn't start with ${required.toUpperCase()}.` };
     case "already-used":
-      return { text: `"${city}" has already been used.`, canAccept: false };
+      return { text: `"${city}" has already been used.` };
     case "not-found":
-      return { text: `"${city}" isn't in the city list.`, canAccept };
+      return { text: `"${city}" isn't in the city list.` };
     case "unavailable":
-      return { text: `"${city}" isn't in the city list (couldn't check online).`, canAccept: true };
+      return { text: "Couldn't check that city right now. Try again in a moment." };
     case "not-your-turn":
-      return { text: "It's not your turn.", canAccept: false };
+      return { text: "It's not your turn." };
     case "stale":
-      return { text: "Someone just played, try again.", canAccept: false };
+      return { text: "Someone just played, try again." };
     case "bad-token":
-      return {
-        text: "This room doesn't recognise you. Open it on the device you joined from.",
-        canAccept: false,
-      };
+      return { text: "This room doesn't recognise you. Open it on the device you joined from." };
     case "network":
-      return { text: "Couldn't reach the server. Try again.", canAccept: false };
+      return { text: "Couldn't reach the server. Try again." };
     default:
-      return { text: "Something went wrong. Try again.", canAccept: false };
+      return { text: "Something went wrong. Try again." };
   }
 }
 
-type Reply =
-  | { move: Move }
-  | { error: string; required?: string; canAccept: boolean; spelling?: string };
+type Reply = { move: Move } | { error: string; required?: string; spelling?: string };
 
 // "a minute ago" for fresh moves, the clock time for older ones, the date before today.
 function when(at: string, now: number): string {
@@ -151,25 +142,24 @@ export default function RoomPlay({
       return {
         error: String(data.error),
         required: data.required,
-        canAccept: data.canAccept === true,
         spelling: typeof data.spelling === "string" ? data.spelling : undefined,
       };
     } catch {
-      return { error: "network", canAccept: false };
+      return { error: "network" };
     } finally {
       setStatus(null);
     }
   }
 
-  async function play(manual: boolean) {
-    const city = input.trim();
+  async function play(typed: string) {
+    const city = typed.trim();
     if (!city || status || !myTurn) return;
-    const reply = await send({ action: "city", city, manual }, manual ? "Adding…" : "Checking…");
+    const reply = await send({ action: "city", city }, "Checking…");
     if ("move" in reply) {
       onMove(reply.move);
       setInput("");
     } else {
-      setProblem(describe(reply.error, city, reply.required ?? required, reply.canAccept, reply.spelling));
+      setProblem(describe(reply.error, city, reply.required ?? required, reply.spelling));
     }
   }
 
@@ -178,7 +168,7 @@ export default function RoomPlay({
     if (status) return;
     const reply = await send(extra, busyText);
     if ("move" in reply) onMove(reply.move);
-    else setProblem(describe(reply.error, "", required, false));
+    else setProblem(describe(reply.error, "", required));
   }
 
   const [start, mark, end] = lastCity?.city ? markLetter(lastCity.city, required) : ["", "", ""];
@@ -190,18 +180,31 @@ export default function RoomPlay({
         </p>
       )}
       {problem && (
-        <Card className="flex items-center justify-between gap-3 p-3">
-          <p role="alert" className="text-body-sm text-fg-error">
+        <Card className="flex flex-wrap items-center gap-2 p-2 pl-3">
+          <p role="alert" className={`min-w-40 flex-1 text-body-sm ${problem.suggestion ? "" : "text-fg-error"}`}>
             {problem.text}
           </p>
-          {problem.canAccept && (
-            <Button
-              type="button"
-              variant="tertiary"
-              className="shrink-0"
-              onClick={() => play(true)}
-              label="Accept anyway"
-            />
+          {problem.suggestion && (
+            <>
+              {problem.suggestion.usable && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    const { spelling } = problem.suggestion!;
+                    setInput(spelling);
+                    play(spelling);
+                  }}
+                  label="Use it"
+                />
+              )}
+              <Button
+                type="button"
+                variant="tertiary"
+                onClick={() => passOrSkip({ action: "pass" }, "Passing…")}
+                label="I’ll pass"
+              />
+            </>
           )}
         </Card>
       )}
@@ -245,7 +248,7 @@ export default function RoomPlay({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            play(false);
+            play(input);
           }}
           className="flex flex-col gap-2"
         >
