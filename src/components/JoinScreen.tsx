@@ -7,6 +7,10 @@ import { BrandHeader, inputClass, screenClass } from "@/components/ui";
 import { NAME_MAX, cleanName, type Move, type Player } from "@/lib/room";
 import { hostOf, livesLeft } from "@/lib/rules";
 
+// Browsers built into chat apps often forget what was saved, taking the seat with it. This spots
+// the usual ones by user agent: a helpful extra, not reliable (WhatsApp on iPhone looks like Safari).
+const CHAT_APP = /Instagram|FBAN|FBAV|FB_IAB|WhatsApp/;
+
 // Not in this room (yet, or any more): take a seat back, or join as someone new.
 export default function JoinScreen({
   code,
@@ -34,6 +38,8 @@ export default function JoinScreen({
   const hostId = hostOf(players)?.id;
   // Someone else has to let you in, so a lone seat can't be claimed back.
   const claimable = players.length >= 2;
+  // Only ever drawn in the browser (the room shows "Loading…" on the server), so this is safe.
+  const inChatApp = CHAT_APP.test(navigator.userAgent);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -53,6 +59,11 @@ export default function JoinScreen({
     <main className={`${screenClass} gap-5`}>
       <BrandHeader />
       <h1 className="font-heading text-heading-md font-bold">Join room {code}</h1>
+      {inChatApp && (
+        <p className="rounded-xl bg-container-info px-4 py-3 text-body-sm">
+          Opened from a chat app? Open this page in your browser first, so your seat is saved.
+        </p>
+      )}
       {notice && (
         <p role="alert" className="rounded-xl bg-container-info px-4 py-3 text-body-sm">
           {notice}
