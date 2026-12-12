@@ -264,7 +264,7 @@ export default function Room({ code }: { code: string }) {
     const url = `${location.origin}/room/${code}`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: "Cities", text: `Join my Cities game: ${code}`, url });
+        await navigator.share({ title: "Mista", text: `Join my Mista game: ${code}`, url });
         return;
       }
       await navigator.clipboard.writeText(url);

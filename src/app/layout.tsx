@@ -1,5 +1,6 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { DESCRIPTION, HOME_TITLE, OPEN_GRAPH, PAGE_COLOUR, SITE_NAME } from "@/lib/site";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -13,9 +14,15 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Mista",
-  description: "A chain game of city names",
+  title: HOME_TITLE,
+  description: DESCRIPTION,
+  applicationName: SITE_NAME,
+  // The name under the iPhone home-screen icon. Not "capable": see manifest.ts.
+  appleWebApp: { capable: false, title: SITE_NAME },
+  openGraph: { ...OPEN_GRAPH, title: HOME_TITLE },
 };
+
+export const viewport: Viewport = { themeColor: PAGE_COLOUR };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
