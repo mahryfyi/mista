@@ -1,36 +1,61 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Mista
 
-## Getting Started
+A chain game of city names, played with friends, each on their own phone.
 
-First, run the development server:
+## How to play
+
+- One player creates a room and shares the code or link. The host presses **Start**. Friends can still join after that.
+- The game opens with a random letter. Each city must start with the last letter of the one before. Rare letters are skipped: the game steps back to the letter before.
+- A city can only be used once, and it needs its current spelling: an old one such as Kiev gets the suggested Kyiv.
+- Everyone has three lives. Passing or being skipped costs one. A player who is stuck for 30 seconds can be skipped.
+- Out of lives, you watch. The last player with lives wins.
+- You can leave, the host can end the game, and a lost seat can be won back if another player approves.
+
+## Run it locally
+
+You need Node 20.9 or newer, a [Supabase](https://supabase.com) project and a free [GeoNames](https://www.geonames.org/login) account with web services enabled.
+
+1. Install the packages:
+
+   ```bash
+   npm install
+   ```
+
+2. Run `supabase/schema.sql` in the Supabase SQL editor. It is safe to run again after an update and keeps your data.
+
+3. Create `.env.local` (never committed):
+
+   ```bash
+   NEXT_PUBLIC_SUPABASE_URL=
+   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
+   SUPABASE_SECRET_KEY=
+   GEONAMES_USERNAME=
+   # Optional: addresses allowed to load the dev server, such as a phone on the same Wi-Fi
+   DEV_ORIGINS=
+   ```
+
+4. Start the app and open [localhost:3000](http://localhost:3000):
+
+   ```bash
+   npm run dev
+   ```
+
+To deploy on Vercel, add the same four required variables to the project.
+
+## City names
+
+Names are checked against GeoNames as you play. If GeoNames can't be reached, the game falls back to `public/cities.json`.
+
+That list is committed, so you only need to rebuild it to update the data. Download [cities1000.zip](https://download.geonames.org/export/dump/cities1000.zip), unzip `cities1000.txt` into `data/`, then run:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm run build:cities
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Built with
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Next.js, React, TypeScript, Tailwind CSS, [Mahry DS](https://www.npmjs.com/package/@mahry/ds) and Supabase (database and live updates).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Credits
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+City data from [GeoNames](https://www.geonames.org/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
