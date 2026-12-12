@@ -1,6 +1,6 @@
 // Server-only room writes, used by the /api/rooms routes. Uses the secret key (see supabase-server.ts).
 import "server-only";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { randomCode } from "@/lib/room";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
@@ -63,7 +63,10 @@ export async function createRoom(startLetter: string) {
   const db = supabaseAdmin();
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = randomCode();
-    const { error } = await db.from("rooms").insert({ code, start_letter: startLetter });
+    // started_at: null = the room opens in its lobby.
+    const { error } = await db
+      .from("rooms")
+      .insert({ code, start_letter: startLetter, started_at: null });
     if (!error) return code;
     if (error.code !== UNIQUE_VIOLATION) {
       console.error("createRoom: insert failed:", error.message);
@@ -76,4 +79,43 @@ export async function createRoom(startLetter: string) {
 // Best-effort tidy-up if a half-made room can't get its first player.
 export async function deleteRoom(code: string) {
   await supabaseAdmin().from("rooms").delete().eq("code", code); // players/moves cascade
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const fail = (error: string, status: number, extra: object = {}) =>
+  Response.json({ error, ...extra }, { status });
+
+function tokensMatch(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+// Who is asking? Every action needs a player of THIS room with the right token.
+// Returns `refused` (send it back as it is), or the room, its players and the caller.
+export async function authPlayer(code: string, body: unknown) {
+  const { playerId, token } = (body ?? {}) as { playerId?: unknown; token?: unknown };
+  if (typeof playerId !== "string" || !UUID.test(playerId) || typeof token !== "string") {
+    return { refused: fail("bad-token", 401) };
+  }
+
+  const db = supabaseAdmin();
+  const [room, players, saved] = await Promise.all([
+    db.from("rooms").select("start_letter, created_at, started_at").eq("code", code).maybeSingle(),
+    db.from("players").select("id, seat").eq("room_code", code),
+    db.from("player_tokens").select("token").eq("player_id", playerId).maybeSingle(),
+  ]);
+  if (room.error || players.error || saved.error) {
+    console.error("authPlayer: reading room state failed:", room.error ?? players.error ?? saved.error);
+    return { refused: fail("failed", 500) };
+  }
+  if (!room.data) return { refused: fail("room-not-found", 404) };
+
+  // Same answer for every way to get it wrong.
+  const me = players.data.find((p) => p.id === playerId);
+  if (!me || !saved.data || !tokensMatch(saved.data.token, token)) {
+    return { refused: fail("bad-token", 401) };
+  }
+  return { refused: undefined, room: room.data, players: players.data, me };
 }

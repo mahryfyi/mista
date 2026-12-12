@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button, IconButton } from "@mahry/ds";
 import { ArrowLeft, Menu, UserPlus } from "lucide-react";
+import Lobby from "@/components/Lobby";
 import PlayerGrid from "@/components/PlayerGrid";
 import RoomPlay from "@/components/RoomPlay";
 import { BrandHeader, inputClass, screenClass } from "@/components/ui";
@@ -26,6 +27,9 @@ function mergeMoves(prev: Move[], incoming: Move[]): Move[] {
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
+// The room row: what's needed to start, and to know whether it has.
+type RoomState = { start_letter: string; started_at: string | null };
+
 // A room: join it (if you haven't), see the code, share it, play, watch players and moves arrive live.
 export default function Room({ code }: { code: string }) {
   // An impossible code (wrong length, has O/I/L...) can't be a room: never ask the database.
@@ -37,8 +41,7 @@ export default function Room({ code }: { code: string }) {
   );
   const [players, setPlayers] = useState<Player[]>([]);
   const [moves, setMoves] = useState<Move[]>([]);
-  const [startLetter, setStartLetter] = useState<string | null>(null);
-  const [createdAt, setCreatedAt] = useState("");
+  const [room, setRoom] = useState<RoomState | null>(null);
 
   const [name, setName] = useState("");
   const [joining, setJoining] = useState(false);
@@ -75,9 +78,17 @@ export default function Room({ code }: { code: string }) {
       });
     }
 
+    // A room only ever moves forward (lobby -> playing), so an older answer can't undo a newer one.
+    function mergeRoom(incoming: RoomState) {
+      setRoom((prev) => ({
+        start_letter: incoming.start_letter,
+        started_at: incoming.started_at ?? prev?.started_at ?? null,
+      }));
+    }
+
     async function load() {
       const [room, list, played] = await Promise.all([
-        supabase.from("rooms").select("start_letter, created_at").eq("code", code).maybeSingle(),
+        supabase.from("rooms").select("start_letter, started_at").eq("code", code).maybeSingle(),
         supabase.from("players").select("id, name, seat").eq("room_code", code).order("seat"),
         supabase
           .from("moves")
@@ -90,8 +101,7 @@ export default function Room({ code }: { code: string }) {
         setStatus("not-found");
         return;
       }
-      setStartLetter(room.data.start_letter);
-      setCreatedAt(room.data.created_at);
+      mergeRoom(room.data);
       merge(list.data ?? []);
       setMoves((prev) => mergeMoves(prev, (played.data ?? []) as Move[]));
       setStatus("ready");
@@ -108,6 +118,11 @@ export default function Room({ code }: { code: string }) {
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "moves", filter: `room_code=eq.${code}` },
         (payload) => setMoves((prev) => mergeMoves(prev, [payload.new as Move])),
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "rooms", filter: `code=eq.${code}` },
+        (payload) => mergeRoom(payload.new as RoomState),
       )
       .subscribe((s) => {
         // Also loads if live updates fail, so the page still works (just without live updates).
@@ -194,7 +209,7 @@ export default function Room({ code }: { code: string }) {
     );
   }
 
-  if (me === undefined || status === "loading" || startLetter === null) {
+  if (me === undefined || status === "loading" || room === null) {
     return <main className="p-10 text-center text-fg-secondary">Loading…</main>;
   }
 
@@ -242,10 +257,11 @@ export default function Room({ code }: { code: string }) {
 
   // Derived from the moves, never stored: whose turn it is and which letter is needed.
   const turn = whoseTurn(players, moves);
-  const required = requiredLetter(startLetter, moves);
+  const required = requiredLetter(room.start_letter, moves);
+  const startedAt = room.started_at;
 
   return (
-    <main className={screenClass}>
+    <main className={`${screenClass} flex-1`}>
       <header className="flex min-h-11 items-center justify-between gap-2">
         <div className="flex items-center gap-1">
           <Link href="/" aria-label="Home" className="flex h-11 w-9 items-center">
@@ -281,18 +297,29 @@ export default function Room({ code }: { code: string }) {
         </p>
       )}
 
-      <PlayerGrid players={players} turnId={turn?.id} myId={me.playerId} />
-
-      <RoomPlay
-        code={code}
-        me={me}
-        players={players}
-        moves={moves}
-        turn={turn}
-        required={required}
-        since={moves.at(-1)?.at ?? createdAt}
-        onMove={(m) => setMoves((prev) => mergeMoves(prev, [m]))}
-      />
+      {startedAt === null ? (
+        <Lobby
+          code={code}
+          me={me}
+          players={players}
+          onShare={share}
+          onStarted={(at) => setRoom({ ...room, started_at: at })}
+        />
+      ) : (
+        <>
+          <PlayerGrid players={players} turnId={turn?.id} myId={me.playerId} />
+          <RoomPlay
+            code={code}
+            me={me}
+            players={players}
+            moves={moves}
+            turn={turn}
+            required={required}
+            since={moves.at(-1)?.at ?? startedAt}
+            onMove={(m) => setMoves((prev) => mergeMoves(prev, [m]))}
+          />
+        </>
+      )}
     </main>
   );
 }

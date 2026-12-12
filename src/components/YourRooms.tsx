@@ -35,7 +35,7 @@ function storedRooms(): { code: string; playerId: string }[] {
 async function loadRow({ code, playerId }: { code: string; playerId: string }): Promise<Row | null> {
   const db = supabaseBrowser();
   const [room, players, last] = await Promise.all([
-    db.from("rooms").select("created_at").eq("code", code).maybeSingle(),
+    db.from("rooms").select("created_at, started_at").eq("code", code).maybeSingle(),
     db.from("players").select("id, name, seat").eq("room_code", code),
     db.from("moves").select("player_id, at").eq("room_code", code).order("seq", { ascending: false }).limit(1),
   ]);
@@ -45,7 +45,8 @@ async function loadRow({ code, playerId }: { code: string; playerId: string }): 
   return {
     code,
     players: players.data.length,
-    status: turn?.id === playerId ? "your-turn" : "waiting",
+    // In the lobby it's nobody's turn yet.
+    status: room.data.started_at && turn?.id === playerId ? "your-turn" : "waiting",
     at: last.data[0]?.at ?? room.data.created_at,
   };
 }

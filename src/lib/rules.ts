@@ -46,6 +46,11 @@ export function requiredLetter(start: string, moves: { normalised?: string | nul
   return start;
 }
 
+// The host is the lowest seat: the room's creator. Derived, never stored.
+export function hostOf<P extends { seat: number }>(players: P[]): P | undefined {
+  return [...players].sort((a, b) => a.seat - b.seat)[0];
+}
+
 // Who plays next: the player seated after whoever played last, wrapping round. With no
 // moves yet it's the lowest seat (the room's creator). `moves` must be oldest first, and
 // each one's player_id is whose turn it was (a skipped player's pass counts as theirs).

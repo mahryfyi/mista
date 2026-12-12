@@ -39,6 +39,8 @@ function describe(error: string, city: string, required: string, spelling?: stri
       return { text: `"${city}" isn't in the city list.` };
     case "unavailable":
       return { text: "Couldn't check that city right now. Try again in a moment." };
+    case "not-started":
+      return { text: "The game hasn’t started yet." };
     case "not-your-turn":
       return { text: "It's not your turn." };
     case "stale":

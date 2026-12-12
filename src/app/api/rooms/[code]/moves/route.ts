@@ -9,65 +9,49 @@
 // The server is the only writer, so every rule is checked here, in this order:
 // token -> turn -> letter -> already used -> real place and spelling -> insert.
 // There is no way round the city check: `manual: true` (v2's "Accept anyway") is refused.
-import { timingSafeEqual } from "node:crypto";
 import { normalise } from "@/lib/normalise";
 import { checkSpelling } from "@/lib/place-check";
 import { cleanCode } from "@/lib/room";
+import { authPlayer, fail } from "@/lib/room-server";
 import { SKIP_WAIT_MS, isRepeat, requiredLetter, whoseTurn } from "@/lib/rules";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 const UNIQUE_VIOLATION = "23505";
 const CITY_MAX = 100; // far longer than any real name; stops junk reaching GeoNames
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const fail = (error: string, status: number, extra: object = {}) =>
-  Response.json({ error, ...extra }, { status });
-
-function tokensMatch(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
 
 export async function POST(request: Request, ctx: { params: Promise<{ code: string }> }) {
   const code = cleanCode((await ctx.params).code);
   if (!code) return fail("room-not-found", 404);
 
   const body = await request.json().catch(() => null);
-  const { playerId, token, action } = body ?? {};
-  if (typeof playerId !== "string" || !UUID.test(playerId) || typeof token !== "string") {
-    return fail("bad-token", 401);
-  }
+  const action = body?.action;
   if (action !== "city" && action !== "pass" && action !== "skip") return fail("bad-request", 400);
   if (body.manual === true) return fail("bad-request", 400); // "Accept anyway" is gone
 
   // Everything the rules need, read together. A move that lands between this read and our
   // insert is caught by the unique (room_code, seq) constraint below.
   const db = supabaseAdmin();
-  const [room, players, moves, saved] = await Promise.all([
-    db.from("rooms").select("start_letter, created_at").eq("code", code).maybeSingle(),
-    db.from("players").select("id, seat").eq("room_code", code),
+  const [auth, moves] = await Promise.all([
+    authPlayer(code, body),
     db.from("moves").select("seq, player_id, kind, normalised, at").eq("room_code", code).order("seq"),
-    db.from("player_tokens").select("token").eq("player_id", playerId).maybeSingle(),
   ]);
-  if (room.error || players.error || moves.error || saved.error) {
-    console.error("moves: reading room state failed:", room.error ?? players.error ?? moves.error ?? saved.error);
+  // 1. Token.
+  if (auth.refused) return auth.refused;
+  if (moves.error) {
+    console.error("moves: reading moves failed:", moves.error.message);
     return fail("failed", 500);
   }
-  if (!room.data) return fail("room-not-found", 404);
-
-  // 1. Token. It must belong to a player in THIS room. (Same answer for every way to get it wrong.)
-  const me = players.data.find((p) => p.id === playerId);
-  if (!me || !saved.data || !tokensMatch(saved.data.token, token)) return fail("bad-token", 401);
+  const { room, players, me } = auth;
+  if (!room.started_at) return fail("not-started", 409);
 
   // 2. Turn.
-  const current = whoseTurn(players.data, moves.data)!; // `me` exists, so there is at least one player
-  let player_id = playerId;
+  const current = whoseTurn(players, moves.data)!; // `me` exists, so there is at least one player
+  let player_id = me.id;
   if (action === "skip") {
     if (current.id === me.id) return fail("cant-skip-yourself", 409);
     // Stale click: the turn moved on since this player's screen was drawn. Don't skip the wrong person.
     if (body.target !== current.id) return fail("stale", 409);
-    const since = Date.parse(moves.data.at(-1)?.at ?? room.data.created_at);
+    const since = Date.parse(moves.data.at(-1)?.at ?? room.started_at);
     const wait = Math.ceil((since + SKIP_WAIT_MS - Date.now()) / 1000);
     if (wait > 0) return fail("too-soon", 409, { wait });
     player_id = current.id; // the pass is recorded as theirs
@@ -81,7 +65,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ code: stri
     const city = typeof body.city === "string" ? body.city.trim() : "";
     if (!city || city.length > CITY_MAX) return fail("bad-request", 400);
     const normalised = normalise(city);
-    const required = requiredLetter(room.data.start_letter, moves.data);
+    const required = requiredLetter(room.start_letter, moves.data);
 
     if (normalised && normalised[0] !== required) return fail("wrong-letter", 422, { required });
     // Before "not found", so an old "manual" city can't be added twice.

@@ -80,3 +80,29 @@ begin
     alter publication supabase_realtime add table moves;
   end if;
 end $$;
+
+-- ---------- v3: lobby ----------
+-- rooms.started_at: when the host pressed Start. null = still in the lobby.
+
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'rooms' and column_name = 'started_at'
+  ) then
+    alter table rooms add column started_at timestamptz;
+    -- Rooms from before the lobby count as started. Only here, inside the "first time" check:
+    -- running this file again must not start the rooms that are waiting.
+    update rooms set started_at = created_at;
+    -- The v2 app doesn't know this column, so its new rooms start at once. v3 inserts null.
+    alter table rooms alter column started_at set default now();
+  end if;
+
+  -- Start (and later, end) is a change to the room row, so browsers need to hear about it.
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'rooms'
+  ) then
+    alter publication supabase_realtime add table rooms;
+  end if;
+end $$;
