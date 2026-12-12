@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Card, IconButton } from "@mahry/ds";
 import { Clock3, Send } from "lucide-react";
+import SkipButton from "@/components/SkipButton";
 import { inputClass } from "@/components/ui";
 import { normalise } from "@/lib/normalise";
 import type { Move, Player, Stored } from "@/lib/room";
@@ -51,7 +52,7 @@ function describe(error: string, city: string, required: string, spelling?: stri
   }
 }
 
-type Reply = { move: Move } | { error: string; required?: string; spelling?: string };
+type Reply = { move: Move } | { error: string; required?: string; spelling?: string; wait?: number };
 
 // "a minute ago" for fresh moves, the clock time for older ones, the date before today.
 function when(at: string, now: number): string {
@@ -86,6 +87,7 @@ export default function RoomPlay({
   moves,
   turn,
   required,
+  since,
   onMove,
 }: {
   code: string;
@@ -94,6 +96,7 @@ export default function RoomPlay({
   moves: Move[];
   turn: Player | undefined; // whose turn it is
   required: string; // the letter the next city must start with
+  since: string; // when this turn began: the last move, or the start of the game
   onMove: (move: Move) => void; // hand back the accepted move so it shows at once
 }) {
   const [input, setInput] = useState("");
@@ -142,6 +145,7 @@ export default function RoomPlay({
       return {
         error: String(data.error),
         required: data.required,
+        wait: typeof data.wait === "number" ? data.wait : undefined,
         spelling: typeof data.spelling === "string" ? data.spelling : undefined,
       };
     } catch {
@@ -164,10 +168,12 @@ export default function RoomPlay({
   }
 
   // Pass (your own turn) and skip (someone else's stuck turn) are the same kind of request.
+  // Returns the seconds still to wait if a skip came too soon: the countdown shows that itself.
   async function passOrSkip(extra: object, busyText: string) {
     if (status) return;
     const reply = await send(extra, busyText);
     if ("move" in reply) onMove(reply.move);
+    else if (reply.error === "too-soon") return reply.wait;
     else setProblem(describe(reply.error, "", required));
   }
 
@@ -293,13 +299,13 @@ export default function RoomPlay({
             {before && before.id !== turn?.id ? `You are up after ${before.name}.` : "You are up next."}
           </p>
           {turn && (
-            <Button
-              type="button"
-              variant="tertiary"
-              className="self-start"
-              onClick={() => passOrSkip({ action: "skip", target: turn.id }, "Skipping…")}
-              disabled={status !== null}
-              label={`Skip ${turn.name}`}
+            // The key restarts the countdown for every new turn.
+            <SkipButton
+              key={since}
+              name={turn.name}
+              since={since}
+              busy={status !== null}
+              onSkip={() => passOrSkip({ action: "skip", target: turn.id }, "Skipping…")}
             />
           )}
           {message}

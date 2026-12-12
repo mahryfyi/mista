@@ -60,3 +60,7 @@ export function whoseTurn<P extends { id: string; seat: number }>(
   if (lastSeat === undefined) return bySeat[0]; // no moves yet (or an unknown player)
   return bySeat.find((p) => p.seat > lastSeat) ?? bySeat[0];
 }
+
+// A skip is only allowed this long after the last move, so nobody is skipped the moment
+// their turn starts. 30 s is a first guess.
+export const SKIP_WAIT_MS = 30_000;

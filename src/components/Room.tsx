@@ -38,6 +38,7 @@ export default function Room({ code }: { code: string }) {
   const [players, setPlayers] = useState<Player[]>([]);
   const [moves, setMoves] = useState<Move[]>([]);
   const [startLetter, setStartLetter] = useState<string | null>(null);
+  const [createdAt, setCreatedAt] = useState("");
 
   const [name, setName] = useState("");
   const [joining, setJoining] = useState(false);
@@ -76,7 +77,7 @@ export default function Room({ code }: { code: string }) {
 
     async function load() {
       const [room, list, played] = await Promise.all([
-        supabase.from("rooms").select("start_letter").eq("code", code).maybeSingle(),
+        supabase.from("rooms").select("start_letter, created_at").eq("code", code).maybeSingle(),
         supabase.from("players").select("id, name, seat").eq("room_code", code).order("seat"),
         supabase
           .from("moves")
@@ -90,6 +91,7 @@ export default function Room({ code }: { code: string }) {
         return;
       }
       setStartLetter(room.data.start_letter);
+      setCreatedAt(room.data.created_at);
       merge(list.data ?? []);
       setMoves((prev) => mergeMoves(prev, (played.data ?? []) as Move[]));
       setStatus("ready");
@@ -288,6 +290,7 @@ export default function Room({ code }: { code: string }) {
         moves={moves}
         turn={turn}
         required={required}
+        since={moves.at(-1)?.at ?? createdAt}
         onMove={(m) => setMoves((prev) => mergeMoves(prev, [m]))}
       />
     </main>

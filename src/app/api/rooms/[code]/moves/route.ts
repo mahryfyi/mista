@@ -4,6 +4,7 @@
 //   { playerId, token, action: "skip", target }          pass on behalf of `target`, the stuck current player
 // -> { move } on success, { error, ... } otherwise. A rejected move costs nothing: just retry.
 //    An alias is { error: "alias", spelling } with status 422.
+//    A skip too soon after the last move is { error: "too-soon", wait } (seconds left).
 //
 // The server is the only writer, so every rule is checked here, in this order:
 // token -> turn -> letter -> already used -> real place and spelling -> insert.
@@ -12,7 +13,7 @@ import { timingSafeEqual } from "node:crypto";
 import { normalise } from "@/lib/normalise";
 import { checkSpelling } from "@/lib/place-check";
 import { cleanCode } from "@/lib/room";
-import { isRepeat, requiredLetter, whoseTurn } from "@/lib/rules";
+import { SKIP_WAIT_MS, isRepeat, requiredLetter, whoseTurn } from "@/lib/rules";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 const UNIQUE_VIOLATION = "23505";
@@ -44,9 +45,9 @@ export async function POST(request: Request, ctx: { params: Promise<{ code: stri
   // insert is caught by the unique (room_code, seq) constraint below.
   const db = supabaseAdmin();
   const [room, players, moves, saved] = await Promise.all([
-    db.from("rooms").select("start_letter").eq("code", code).maybeSingle(),
+    db.from("rooms").select("start_letter, created_at").eq("code", code).maybeSingle(),
     db.from("players").select("id, seat").eq("room_code", code),
-    db.from("moves").select("seq, player_id, kind, normalised").eq("room_code", code).order("seq"),
+    db.from("moves").select("seq, player_id, kind, normalised, at").eq("room_code", code).order("seq"),
     db.from("player_tokens").select("token").eq("player_id", playerId).maybeSingle(),
   ]);
   if (room.error || players.error || moves.error || saved.error) {
@@ -66,6 +67,9 @@ export async function POST(request: Request, ctx: { params: Promise<{ code: stri
     if (current.id === me.id) return fail("cant-skip-yourself", 409);
     // Stale click: the turn moved on since this player's screen was drawn. Don't skip the wrong person.
     if (body.target !== current.id) return fail("stale", 409);
+    const since = Date.parse(moves.data.at(-1)?.at ?? room.data.created_at);
+    const wait = Math.ceil((since + SKIP_WAIT_MS - Date.now()) / 1000);
+    if (wait > 0) return fail("too-soon", 409, { wait });
     player_id = current.id; // the pass is recorded as theirs
   } else if (current.id !== me.id) {
     return fail("not-your-turn", 409);
