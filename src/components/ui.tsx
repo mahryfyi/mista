@@ -11,8 +11,8 @@ export const inputClass =
 export function BrandHeader() {
   return (
     <header className="flex min-h-10 items-center gap-2.5 pt-2">
-      {/* The globe doodle from the design file. Width follows the file's own proportions. */}
-      <Image src="/logo.svg" alt="" width={342} height={344} loading="eager" className="h-9 w-auto shrink-0" />
+      {/* The favicon drawing from the design file: white globe on black, made to read small. */}
+      <Image src="/logo.svg" alt="" width={32} height={32} loading="eager" className="size-9 shrink-0 rounded-lg" />
       <span className="flex flex-col leading-tight">
         <span className="text-label-lg">Mista</span>
         <span className="text-body-sm text-fg-secondary">Name cities</span>
