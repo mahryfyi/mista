@@ -106,3 +106,11 @@ begin
     alter publication supabase_realtime add table rooms;
   end if;
 end $$;
+
+-- ---------- v3: leaving and ending ----------
+-- players.left_at: they left; their seat is skipped. rooms.ended_at: the game is over.
+-- rooms.ended_by: the host who ended it (null when the game ended by itself).
+
+alter table players add column if not exists left_at timestamptz;
+alter table rooms add column if not exists ended_at timestamptz;
+alter table rooms add column if not exists ended_by uuid references players (id) on delete set null;

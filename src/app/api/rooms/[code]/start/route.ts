@@ -2,7 +2,7 @@
 // Host only. Takes the room out of its lobby; pressing it twice does no harm.
 import { cleanCode } from "@/lib/room";
 import { authPlayer, fail } from "@/lib/room-server";
-import { hostOf } from "@/lib/rules";
+import { activePlayers, hostOf } from "@/lib/rules";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 export async function POST(request: Request, ctx: { params: Promise<{ code: string }> }) {
@@ -14,8 +14,9 @@ export async function POST(request: Request, ctx: { params: Promise<{ code: stri
   const { room, players, me } = auth;
 
   if (hostOf(players)?.id !== me.id) return fail("not-host", 403);
+  if (room.ended_at) return fail("ended", 409);
   if (room.started_at) return Response.json({ startedAt: room.started_at });
-  if (players.length < 2) return fail("too-few-players", 409);
+  if (activePlayers(players).length < 2) return fail("too-few-players", 409);
 
   const startedAt = new Date().toISOString();
   const updated = await supabaseAdmin()

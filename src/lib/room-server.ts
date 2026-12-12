@@ -102,8 +102,8 @@ export async function authPlayer(code: string, body: unknown) {
 
   const db = supabaseAdmin();
   const [room, players, saved] = await Promise.all([
-    db.from("rooms").select("start_letter, created_at, started_at").eq("code", code).maybeSingle(),
-    db.from("players").select("id, seat").eq("room_code", code),
+    db.from("rooms").select("start_letter, started_at, ended_at").eq("code", code).maybeSingle(),
+    db.from("players").select("id, seat, left_at").eq("room_code", code),
     db.from("player_tokens").select("token").eq("player_id", playerId).maybeSingle(),
   ]);
   if (room.error || players.error || saved.error) {
@@ -117,5 +117,6 @@ export async function authPlayer(code: string, body: unknown) {
   if (!me || !saved.data || !tokensMatch(saved.data.token, token)) {
     return { refused: fail("bad-token", 401) };
   }
+  if (me.left_at) return { refused: fail("left", 409) };
   return { refused: undefined, room: room.data, players: players.data, me };
 }

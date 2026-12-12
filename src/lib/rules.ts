@@ -46,24 +46,39 @@ export function requiredLetter(start: string, moves: { normalised?: string | nul
   return start;
 }
 
-// The host is the lowest seat: the room's creator. Derived, never stored.
-export function hostOf<P extends { seat: number }>(players: P[]): P | undefined {
-  return [...players].sort((a, b) => a.seat - b.seat)[0];
+type Seated = { id: string; seat: number; left_at?: string | null };
+
+// Who's still in the game, in seat order.
+export function activePlayers<P extends Seated>(players: P[]): P[] {
+  return players.filter((p) => !p.left_at).sort((a, b) => a.seat - b.seat);
 }
 
-// Who plays next: the player seated after whoever played last, wrapping round. With no
-// moves yet it's the lowest seat (the room's creator). `moves` must be oldest first, and
+// The host is the lowest seat still in the game: the creator, until they leave. Derived, never stored.
+export function hostOf<P extends Seated>(players: P[]): P | undefined {
+  return activePlayers(players)[0];
+}
+
+// Who plays next: the player seated after whoever played last, wrapping round, passing over
+// anyone who left. With no moves yet it's the lowest seat. `moves` must be oldest first, and
 // each one's player_id is whose turn it was (a skipped player's pass counts as theirs).
-// Late joiners slot in by seat. Returns undefined only if there are no players.
-export function whoseTurn<P extends { id: string; seat: number }>(
-  players: P[],
-  moves: { player_id: string }[],
-): P | undefined {
-  const bySeat = [...players].sort((a, b) => a.seat - b.seat);
+// Late joiners slot in by seat. Returns undefined only if nobody is left.
+export function whoseTurn<P extends Seated>(players: P[], moves: { player_id: string }[]): P | undefined {
+  const active = activePlayers(players);
   const last = moves[moves.length - 1];
-  const lastSeat = bySeat.find((p) => p.id === last?.player_id)?.seat;
-  if (lastSeat === undefined) return bySeat[0]; // no moves yet (or an unknown player)
-  return bySeat.find((p) => p.seat > lastSeat) ?? bySeat[0];
+  const lastSeat = players.find((p) => p.id === last?.player_id)?.seat;
+  if (lastSeat === undefined) return active[0]; // no moves yet (or an unknown player)
+  return active.find((p) => p.seat > lastSeat) ?? active[0];
+}
+
+// When the current turn began, in milliseconds: the start of the game, the last move, or someone
+// leaving (which can hand the turn on). The skip wait counts from here.
+export function turnStartedAt(
+  startedAt: string,
+  moves: { at: string }[],
+  players: { left_at?: string | null }[],
+): number {
+  const times = [startedAt, ...moves.map((m) => m.at), ...players.map((p) => p.left_at)];
+  return Math.max(...times.filter((t) => typeof t === "string").map((t) => Date.parse(t)));
 }
 
 // A skip is only allowed this long after the last move, so nobody is skipped the moment

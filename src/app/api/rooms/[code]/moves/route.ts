@@ -13,7 +13,7 @@ import { normalise } from "@/lib/normalise";
 import { checkSpelling } from "@/lib/place-check";
 import { cleanCode } from "@/lib/room";
 import { authPlayer, fail } from "@/lib/room-server";
-import { SKIP_WAIT_MS, isRepeat, requiredLetter, whoseTurn } from "@/lib/rules";
+import { SKIP_WAIT_MS, isRepeat, requiredLetter, turnStartedAt, whoseTurn } from "@/lib/rules";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 const UNIQUE_VIOLATION = "23505";
@@ -42,6 +42,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ code: stri
     return fail("failed", 500);
   }
   const { room, players, me } = auth;
+  if (room.ended_at) return fail("ended", 409);
   if (!room.started_at) return fail("not-started", 409);
 
   // 2. Turn.
@@ -51,7 +52,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ code: stri
     if (current.id === me.id) return fail("cant-skip-yourself", 409);
     // Stale click: the turn moved on since this player's screen was drawn. Don't skip the wrong person.
     if (body.target !== current.id) return fail("stale", 409);
-    const since = Date.parse(moves.data.at(-1)?.at ?? room.started_at);
+    const since = turnStartedAt(room.started_at, moves.data, players);
     const wait = Math.ceil((since + SKIP_WAIT_MS - Date.now()) / 1000);
     if (wait > 0) return fail("too-soon", 409, { wait });
     player_id = current.id; // the pass is recorded as theirs

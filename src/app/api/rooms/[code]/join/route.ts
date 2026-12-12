@@ -2,6 +2,7 @@
 // Adds the caller to the room at the next free seat.
 import { cleanCode, cleanName } from "@/lib/room";
 import { addPlayer } from "@/lib/room-server";
+import { supabaseAdmin } from "@/lib/supabase-server";
 
 export async function POST(
   request: Request,
@@ -13,6 +14,9 @@ export async function POST(
   const body = await request.json().catch(() => null);
   const name = cleanName(body?.name);
   if (!name) return Response.json({ error: "invalid-name" }, { status: 400 });
+
+  const room = await supabaseAdmin().from("rooms").select("ended_at").eq("code", code).maybeSingle();
+  if (room.data?.ended_at) return Response.json({ error: "ended" }, { status: 409 });
 
   const player = await addPlayer(code, name);
   if (!player.ok) {

@@ -32,7 +32,8 @@ export type Stored = { playerId: string; token: string };
 // One entry per room, so a person can be in several rooms.
 export const storageKey = (code: string) => `cities:room:${code}`;
 
-export type Player = { id: string; name: string; seat: number };
+// left_at: when they left the game; null while they're in it.
+export type Player = { id: string; name: string; seat: number; left_at: string | null };
 
 // One row of the moves table. A pass has no city, so those fields are null.
 export type Move = {

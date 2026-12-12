@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Badge, Button, Card } from "@mahry/ds";
 import { Share } from "lucide-react";
 import type { Player, Stored } from "@/lib/room";
-import { hostOf } from "@/lib/rules";
+import { activePlayers, hostOf } from "@/lib/rules";
 
 // Before the game: the code to pass round, who's in, and the host's Start button.
 export default function Lobby({
@@ -25,7 +25,8 @@ export default function Lobby({
   const host = hostOf(players);
   const isHost = host?.id === me.playerId;
   const myName = players.find((p) => p.id === me.playerId)?.name;
-  const enough = players.length >= 2;
+  const active = activePlayers(players);
+  const enough = active.length >= 2;
 
   async function start() {
     setBusy(true);
@@ -56,7 +57,7 @@ export default function Lobby({
       <h2 className="font-heading text-heading-sm">Players</h2>
       <Card className="px-3">
         <ol>
-          {players.map((p, i) => (
+          {active.map((p, i) => (
             <li
               key={p.id}
               className="flex min-h-13 items-center gap-3 border-b border-border-tertiary last:border-b-0"

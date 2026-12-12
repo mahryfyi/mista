@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Button, IconButton } from "@mahry/ds";
-import { ArrowLeft, Menu, UserPlus } from "lucide-react";
+import { ArrowLeft, UserPlus } from "lucide-react";
+import EndedGame from "@/components/EndedGame";
 import Lobby from "@/components/Lobby";
 import PlayerGrid from "@/components/PlayerGrid";
+import RoomMenu from "@/components/RoomMenu";
 import RoomPlay from "@/components/RoomPlay";
 import { BrandHeader, inputClass, screenClass } from "@/components/ui";
 import { supabaseBrowser } from "@/lib/supabase-browser";
@@ -18,7 +21,7 @@ import {
   type Player,
   type Stored,
 } from "@/lib/room";
-import { requiredLetter, whoseTurn } from "@/lib/rules";
+import { activePlayers, hostOf, requiredLetter, turnStartedAt, whoseTurn } from "@/lib/rules";
 
 // Merge by move number: an update that arrives twice (live AND fetched) is simply ignored.
 function mergeMoves(prev: Move[], incoming: Move[]): Move[] {
@@ -28,7 +31,12 @@ function mergeMoves(prev: Move[], incoming: Move[]): Move[] {
 }
 
 // The room row: what's needed to start, and to know whether it has.
-type RoomState = { start_letter: string; started_at: string | null };
+type RoomState = {
+  start_letter: string;
+  started_at: string | null;
+  ended_at: string | null;
+  ended_by: string | null;
+};
 
 // A room: join it (if you haven't), see the code, share it, play, watch players and moves arrive live.
 export default function Room({ code }: { code: string }) {
@@ -36,6 +44,7 @@ export default function Room({ code }: { code: string }) {
   const validCode = cleanCode(code) !== null;
   // undefined = haven't looked in localStorage yet (the server has none, so this runs after mount).
   const [me, setMe] = useState<Stored | null | undefined>(undefined);
+  const router = useRouter();
   const [status, setStatus] = useState<"loading" | "ready" | "not-found">(
     validCode ? "loading" : "not-found",
   );
@@ -73,23 +82,29 @@ export default function Room({ code }: { code: string }) {
     function merge(incoming: Player[]) {
       setPlayers((prev) => {
         const byId = new Map(prev.map((p) => [p.id, p]));
-        for (const p of incoming) byId.set(p.id, { id: p.id, name: p.name, seat: p.seat });
+        for (const p of incoming) {
+          // Once someone has left they stay left, so an older answer can't bring them back.
+          const left_at = p.left_at ?? byId.get(p.id)?.left_at ?? null;
+          byId.set(p.id, { id: p.id, name: p.name, seat: p.seat, left_at });
+        }
         return [...byId.values()].sort((a, b) => a.seat - b.seat);
       });
     }
 
-    // A room only ever moves forward (lobby -> playing), so an older answer can't undo a newer one.
+    // A room only ever moves forward (lobby -> playing -> ended), so an older answer can't undo a newer one.
     function mergeRoom(incoming: RoomState) {
       setRoom((prev) => ({
         start_letter: incoming.start_letter,
         started_at: incoming.started_at ?? prev?.started_at ?? null,
+        ended_at: incoming.ended_at ?? prev?.ended_at ?? null,
+        ended_by: incoming.ended_by ?? prev?.ended_by ?? null,
       }));
     }
 
     async function load() {
       const [room, list, played] = await Promise.all([
-        supabase.from("rooms").select("start_letter, started_at").eq("code", code).maybeSingle(),
-        supabase.from("players").select("id, name, seat").eq("room_code", code).order("seat"),
+        supabase.from("rooms").select("start_letter, started_at, ended_at, ended_by").eq("code", code).maybeSingle(),
+        supabase.from("players").select("id, name, seat, left_at").eq("room_code", code).order("seat"),
         supabase
           .from("moves")
           .select("seq, player_id, kind, city, normalised, letter, manual, at")
@@ -113,6 +128,11 @@ export default function Room({ code }: { code: string }) {
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "players", filter: `room_code=eq.${code}` },
         (payload) => merge([payload.new as Player]),
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "players", filter: `room_code=eq.${code}` },
+        (payload) => merge([payload.new as Player]), // someone left
       )
       .on(
         "postgres_changes",
@@ -213,15 +233,49 @@ export default function Room({ code }: { code: string }) {
     return <main className="p-10 text-center text-fg-secondary">Loading…</main>;
   }
 
-  // Not in this room yet: the join screen.
-  if (me === null) {
+  const present = activePlayers(players);
+  const mine = players.find((p) => p.id === me?.playerId);
+
+  function invite() {
+    return (
+      <IconButton
+        type="button"
+        variant="tertiary"
+        label="Invite player"
+        onClick={share}
+        icon={<UserPlus aria-hidden="true" className="size-full" />}
+      />
+    );
+  }
+
+  function leave() {
+    try {
+      localStorage.removeItem(storageKey(code));
+    } catch {
+      // can't forget it: the server has the leave, so this seat is dead either way
+    }
+    router.push("/");
+  }
+
+  // The game is over: the same screen for players and for anyone else opening the link.
+  if (room.ended_at) {
+    return (
+      <main className={screenClass}>
+        <RoomHeader code={code} players={present.length} />
+        <EndedGame code={code} endedBy={room.ended_by} players={players} moves={moves} />
+      </main>
+    );
+  }
+
+  // Not in this room (never joined, or left): the join screen.
+  if (me === null || mine?.left_at) {
     return (
       <main className={`${screenClass} gap-5`}>
         <BrandHeader />
         <h1 className="font-heading text-heading-md font-bold">Join room {code}</h1>
-        {players.length > 0 && (
+        {present.length > 0 && (
           <p className="text-body-sm text-fg-secondary">
-            Playing now: {players.map((p) => p.name).join(", ")}
+            Playing now: {present.map((p) => p.name).join(", ")}
           </p>
         )}
         <form onSubmit={join} className="flex flex-col gap-3.5">
@@ -260,40 +314,42 @@ export default function Room({ code }: { code: string }) {
   const required = requiredLetter(room.start_letter, moves);
   const startedAt = room.started_at;
 
+  // Someone left and nothing has happened since: say what that changed.
+  const leaver = players
+    .filter((p) => p.left_at)
+    .sort((a, b) => Date.parse(b.left_at!) - Date.parse(a.left_at!))[0];
+  let notice: string | null = null;
+  if (leaver && !moves.some((m) => Date.parse(m.at) > Date.parse(leaver.left_at!))) {
+    const newHost = hostOf(players)?.id === me.playerId && mine !== undefined && leaver.seat < mine.seat;
+    const myTurn = startedAt !== null && turn?.id === me.playerId;
+    notice = `${leaver.name} left the game.`;
+    if (newHost) notice += ` You’re the host now${myTurn ? ", and it’s your turn" : ""}.`;
+    else if (myTurn) notice += " It’s your turn.";
+  }
+
   return (
     <main className={`${screenClass} flex-1`}>
-      <header className="flex min-h-11 items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
-          <Link href="/" aria-label="Home" className="flex h-11 w-9 items-center">
-            <ArrowLeft aria-hidden="true" className="size-5" />
-          </Link>
-          <div className="flex flex-col leading-tight">
-            <h1 className="text-label-lg">Room {code}</h1>
-            <p className="text-body-sm text-fg-secondary">
-              {players.length} {players.length === 1 ? "player" : "players"}
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <IconButton
-            type="button"
-            variant="tertiary"
-            label="Invite player"
-            onClick={share}
-            icon={<UserPlus aria-hidden="true" className="size-full" />}
-          />
-          {/* Opens nothing yet: leaving and ending arrive in step 5. */}
-          <IconButton
-            type="button"
-            variant="tertiary"
-            label="Room options"
-            icon={<Menu aria-hidden="true" className="size-full" />}
-          />
-        </div>
-      </header>
+      <RoomHeader code={code} players={present.length}>
+        {invite()}
+        <RoomMenu
+          code={code}
+          me={me}
+          players={players}
+          moves={moves}
+          started={startedAt !== null}
+          onLeft={leave}
+          onEnded={(at) => setRoom({ ...room, ended_at: at, ended_by: me.playerId })}
+        />
+      </RoomHeader>
       {shareNote && (
         <p role="status" className="break-all text-right text-body-sm text-fg-secondary">
           {shareNote}
+        </p>
+      )}
+
+      {notice && (
+        <p role="status" className="rounded-xl bg-container-info px-4 py-3 text-body-sm">
+          {notice}
         </p>
       )}
 
@@ -307,7 +363,7 @@ export default function Room({ code }: { code: string }) {
         />
       ) : (
         <>
-          <PlayerGrid players={players} turnId={turn?.id} myId={me.playerId} />
+          <PlayerGrid players={present} turnId={turn?.id} myId={me.playerId} />
           <RoomPlay
             code={code}
             me={me}
@@ -315,11 +371,31 @@ export default function Room({ code }: { code: string }) {
             moves={moves}
             turn={turn}
             required={required}
-            since={moves.at(-1)?.at ?? startedAt}
+            since={new Date(turnStartedAt(startedAt, moves, players)).toISOString()}
             onMove={(m) => setMoves((prev) => mergeMoves(prev, [m]))}
           />
         </>
       )}
     </main>
+  );
+}
+
+// Back link, room code and player count, with any buttons on the right.
+function RoomHeader({ code, players, children }: { code: string; players: number; children?: ReactNode }) {
+  return (
+    <header className="flex min-h-11 items-center justify-between gap-2">
+      <div className="flex items-center gap-1">
+        <Link href="/" aria-label="Home" className="flex h-11 w-9 items-center">
+          <ArrowLeft aria-hidden="true" className="size-5" />
+        </Link>
+        <div className="flex flex-col leading-tight">
+          <h1 className="text-label-lg">Room {code}</h1>
+          <p className="text-body-sm text-fg-secondary">
+            {players} {players === 1 ? "player" : "players"}
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">{children}</div>
+    </header>
   );
 }

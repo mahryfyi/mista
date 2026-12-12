@@ -4,17 +4,18 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Badge, Card } from "@mahry/ds";
 import { cleanCode, type Player, type Stored } from "@/lib/room";
-import { whoseTurn } from "@/lib/rules";
+import { activePlayers, whoseTurn } from "@/lib/rules";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 
-type Status = "your-turn" | "waiting";
+type Status = "your-turn" | "waiting" | "finished";
 type Row = { code: string; players: number; status: Status; at: string };
 
 const BADGES: Record<Status, { label: string; className: string }> = {
   "your-turn": { label: "Your turn", className: "bg-container-success text-fg-success" },
   waiting: { label: "Waiting", className: "bg-container-warning text-fg-warning" },
+  finished: { label: "Finished", className: "border border-border-secondary bg-container-high text-fg-secondary" },
 };
-const ORDER: Status[] = ["your-turn", "waiting"];
+const ORDER: Status[] = ["your-turn", "waiting", "finished"];
 
 // Every room this browser has a seat in, from its "cities:room:ABCD" entries.
 function storedRooms(): { code: string; playerId: string }[] {
@@ -35,18 +36,23 @@ function storedRooms(): { code: string; playerId: string }[] {
 async function loadRow({ code, playerId }: { code: string; playerId: string }): Promise<Row | null> {
   const db = supabaseBrowser();
   const [room, players, last] = await Promise.all([
-    db.from("rooms").select("created_at, started_at").eq("code", code).maybeSingle(),
-    db.from("players").select("id, name, seat").eq("room_code", code),
+    db.from("rooms").select("created_at, started_at, ended_at").eq("code", code).maybeSingle(),
+    db.from("players").select("id, name, seat, left_at").eq("room_code", code),
     db.from("moves").select("player_id, at").eq("room_code", code).order("seq", { ascending: false }).limit(1),
   ]);
   if (!room.data || !players.data || !last.data) return null; // gone, or couldn't be read
-  if (!players.data.some((p) => p.id === playerId)) return null;
+  // Not in the room, or left it: it isn't one of my rooms.
+  if (!players.data.some((p) => p.id === playerId && !p.left_at)) return null;
   const turn = whoseTurn(players.data as Player[], last.data);
   return {
     code,
-    players: players.data.length,
+    players: activePlayers(players.data as Player[]).length,
     // In the lobby it's nobody's turn yet.
-    status: room.data.started_at && turn?.id === playerId ? "your-turn" : "waiting",
+    status: room.data.ended_at
+      ? "finished"
+      : room.data.started_at && turn?.id === playerId
+        ? "your-turn"
+        : "waiting",
     at: last.data[0]?.at ?? room.data.created_at,
   };
 }
