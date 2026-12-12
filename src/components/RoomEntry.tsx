@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { Button, Divider } from "@mahry/ds";
+import { inputClass } from "@/components/ui";
 import { NAME_MAX, cleanCode, cleanName, storageKey, type Stored } from "@/lib/room";
 
-// Home-page block: make a new room, or go to one by code. Sits above the v1 game.
+// Home-page block: make a new room, or go to one by code.
 export default function RoomEntry() {
   const router = useRouter();
   const [name, setName] = useState("");
@@ -50,46 +52,60 @@ export default function RoomEntry() {
   }
 
   return (
-    <section className="mx-auto flex w-full max-w-md flex-col gap-3 px-4 pt-6">
-      <h2 className="text-sm text-zinc-500">Play with friends</h2>
-      <form onSubmit={newRoom} className="flex gap-2">
-        <input
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            setError(null);
-          }}
-          placeholder="Your name"
-          maxLength={NAME_MAX}
-          className="min-w-0 flex-1 rounded-lg border border-zinc-400 bg-transparent px-3 py-2"
-        />
-        <button
+    <section className="flex flex-col gap-3.5">
+      <h2 className="font-heading text-heading-sm">Start playing</h2>
+      <form onSubmit={newRoom} className="flex flex-col gap-3.5">
+        <label className="flex flex-col gap-1.5">
+          <span className="text-label-md">Your name</span>
+          <input
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setError(null);
+            }}
+            placeholder="e.g. Adam"
+            maxLength={NAME_MAX}
+            className={inputClass}
+          />
+        </label>
+        <Button
           type="submit"
+          variant="secondary"
           disabled={busy}
-          className="shrink-0 rounded-lg border border-zinc-400 px-3 py-2 disabled:opacity-50"
-        >
-          {busy ? "Creating…" : "New room"}
-        </button>
-      </form>
-      <form onSubmit={join} className="flex gap-2">
-        <input
-          value={code}
-          onChange={(e) => {
-            setCode(e.target.value);
-            setError(null);
-          }}
-          placeholder="Room code"
-          maxLength={4}
-          autoCapitalize="characters"
-          autoCorrect="off"
-          className="min-w-0 flex-1 rounded-lg border border-zinc-400 bg-transparent px-3 py-2 uppercase"
+          label={busy ? "Creating…" : "Create a room"}
         />
-        <button type="submit" className="shrink-0 rounded-lg border border-zinc-400 px-3 py-2">
-          Join with code
-        </button>
       </form>
-      {error && <p className="text-red-500">{error}</p>}
-      <hr className="mt-3 border-zinc-300 dark:border-zinc-700" />
+      <div className="flex items-center gap-2.5">
+        <Divider className="flex-1" />
+        <span className="text-caption-default text-fg-secondary">or join with a code</span>
+        <Divider className="flex-1" />
+      </div>
+      <form onSubmit={join} className="flex flex-col gap-1.5">
+        <label htmlFor="code" className="text-label-md">
+          Room code
+        </label>
+        <div className="flex items-center gap-2">
+          <input
+            id="code"
+            value={code}
+            onChange={(e) => {
+              setCode(e.target.value);
+              setError(null);
+            }}
+            placeholder="e.g. RZHY"
+            maxLength={4}
+            autoCapitalize="characters"
+            autoCorrect="off"
+            className={`${inputClass} uppercase placeholder:normal-case`}
+          />
+          <Button type="submit" variant="secondary" className="w-20 shrink-0" label="Join" />
+        </div>
+      </form>
+      {error && (
+        <p role="alert" className="text-body-sm text-fg-error">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

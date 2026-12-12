@@ -1,6 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Button, Card, IconButton } from "@mahry/ds";
+import { Clock3, Send } from "lucide-react";
+import { inputClass } from "@/components/ui";
 import { normalise } from "@/lib/normalise";
 import type { Move, Player, Stored } from "@/lib/room";
 
@@ -59,6 +62,31 @@ type Reply =
   | { move: Move }
   | { error: string; required?: string; canAccept: boolean; spelling?: string };
 
+// "a minute ago" for fresh moves, the clock time for older ones, the date before today.
+function when(at: string, now: number): string {
+  const then = new Date(at);
+  const minutes = Math.floor((now - then.getTime()) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes === 1) return "a minute ago";
+  if (minutes < 5) return `${minutes} minutes ago`;
+  if (then.toDateString() !== new Date(now).toDateString()) {
+    return then.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  }
+  return then.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+// Cut a city around the letter the next one starts with, so it can be underlined. Usually the
+// last letter, but not when the rule steps back ("Climax" -> the "a").
+function markLetter(city: string, letter: string): [string, string, string] {
+  const chars = [...city];
+  for (let i = chars.length - 1; i >= 0; i--) {
+    if (normalise(chars[i]) === letter) {
+      return [chars.slice(0, i).join(""), chars[i], chars.slice(i + 1).join("")];
+    }
+  }
+  return [city, "", ""];
+}
+
 // The playing part of a room. The server judges every move; this only sends them and shows the result.
 export default function RoomPlay({
   code,
@@ -83,6 +111,28 @@ export default function RoomPlay({
   const [status, setStatus] = useState<string | null>(null);
 
   const myTurn = turn?.id === me.playerId;
+  // What was typed and refused belongs to that turn: clear it once the turn moves on.
+  const [wasMyTurn, setWasMyTurn] = useState(myTurn);
+  if (wasMyTurn !== myTurn) {
+    setWasMyTurn(myTurn);
+    if (!myTurn) {
+      setInput("");
+      setProblem(null);
+    }
+  }
+
+  // For the "a minute ago" times.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Who plays just before me: "You are up after Cai."
+  const bySeat = [...players].sort((a, b) => a.seat - b.seat);
+  const myPlace = bySeat.findIndex((p) => p.id === me.playerId);
+  const before = bySeat[(myPlace - 1 + bySeat.length) % bySeat.length];
+
   const nameOf = (id: string) => players.find((p) => p.id === id)?.name ?? "?";
   const lastCity = [...moves].reverse().find((m) => m.normalised);
   const lastLetter = lastCity?.normalised?.at(-1);
@@ -131,97 +181,158 @@ export default function RoomPlay({
     else setProblem(describe(reply.error, "", required, false));
   }
 
-  return (
-    <section className="flex flex-col gap-4">
-      <div className="text-center">
-        <p className="text-sm text-zinc-500">{lastCity ? "Next letter" : "Start with the letter"}</p>
-        <p className="text-8xl font-bold uppercase">{required}</p>
-        {lastCity && lastLetter && lastLetter !== required && (
-          <p className="text-sm text-zinc-500">
-            &quot;{lastCity.city}&quot; ends in {lastLetter.toUpperCase()}, so the letter steps back.
-          </p>
-        )}
-        <p className="mt-2 text-lg font-bold">
-          {myTurn ? "Your turn" : `${turn?.name ?? "…"}'s turn`}
+  const [start, mark, end] = lastCity?.city ? markLetter(lastCity.city, required) : ["", "", ""];
+  const message = (
+    <>
+      {status && (
+        <p role="status" className="text-body-sm text-fg-secondary">
+          {status}
         </p>
-      </div>
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          play(false);
-        }}
-        className="flex flex-col gap-2"
-      >
-        <input
-          value={input}
-          onChange={(e) => {
-            setInput(e.target.value);
-            setProblem(null);
-          }}
-          placeholder={myTurn ? "Type a city, press Enter" : `Waiting for ${turn?.name ?? "…"}`}
-          disabled={!myTurn}
-          readOnly={status !== null}
-          className="w-full rounded-lg border border-zinc-400 bg-transparent px-4 py-3 text-2xl disabled:opacity-50"
-        />
-        {status && <p className="text-zinc-500">{status}</p>}
-        {problem && (
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-red-500">{problem.text}</p>
-            {problem.canAccept && (
-              <button
-                type="button"
-                onClick={() => play(true)}
-                className="shrink-0 rounded border border-zinc-400 px-3 py-1 text-sm"
-              >
-                Accept anyway
-              </button>
-            )}
-          </div>
-        )}
-        <div className="flex justify-center gap-2">
-          {myTurn ? (
-            <button
+      )}
+      {problem && (
+        <Card className="flex items-center justify-between gap-3 p-3">
+          <p role="alert" className="text-body-sm text-fg-error">
+            {problem.text}
+          </p>
+          {problem.canAccept && (
+            <Button
               type="button"
-              onClick={() => passOrSkip({ action: "pass" }, "Passing…")}
-              disabled={status !== null}
-              className="rounded border border-zinc-400 px-4 py-2 text-sm disabled:opacity-50"
-            >
-              Pass
-            </button>
+              variant="tertiary"
+              className="shrink-0"
+              onClick={() => play(true)}
+              label="Accept anyway"
+            />
+          )}
+        </Card>
+      )}
+    </>
+  );
+
+  return (
+    <section className="flex flex-col gap-3">
+      <Card className="flex items-center justify-between gap-2 px-4 py-3.5">
+        <div className="min-w-0 flex-1">
+          {lastCity ? (
+            <>
+              <p className="text-body-sm text-fg-secondary">{nameOf(lastCity.player_id)} played</p>
+              <p className="break-words font-heading text-heading-md font-medium">
+                {start}
+                <span className="underline underline-offset-4 [text-decoration-skip-ink:none]">{mark}</span>
+                {end}
+              </p>
+              {lastLetter && lastLetter !== required && (
+                <p className="text-caption-default text-fg-secondary">
+                  It ends in {lastLetter.toUpperCase()}, so the letter steps back.
+                </p>
+              )}
+            </>
           ) : (
-            turn && (
-              <button
-                type="button"
-                onClick={() => passOrSkip({ action: "skip", target: turn.id }, "Skipping…")}
-                disabled={status !== null}
-                className="rounded border border-zinc-400 px-4 py-2 text-sm disabled:opacity-50"
-              >
-                Skip {turn.name}
-              </button>
-            )
+            <p className="text-body-md text-fg-secondary">Start with the letter</p>
           )}
         </div>
-      </form>
+        <span aria-hidden="true" className="text-heading-sm text-fg-secondary">
+          →
+        </span>
+        <p
+          aria-label={`Next letter: ${required.toUpperCase()}`}
+          className="flex size-18 shrink-0 items-center justify-center rounded-xl bg-surface-recessed font-heading text-heading-lg font-bold uppercase"
+        >
+          {required}
+        </p>
+      </Card>
 
-      <ol className="flex flex-col gap-1">
-        {[...moves].reverse().map((m) => (
-          <li key={m.seq} className="flex items-baseline gap-3 text-lg">
-            <span className="w-8 shrink-0 text-right text-zinc-500">{m.seq}.</span>
-            {m.kind === "city" ? (
-              <span>{m.city}</span>
-            ) : (
-              <span className="italic text-zinc-500">passed</span>
-            )}
-            {m.manual && (
-              <span className="rounded border border-zinc-500 px-1.5 text-xs text-zinc-500">
-                manual
-              </span>
-            )}
-            <span className="ml-auto text-sm text-zinc-500">{nameOf(m.player_id)}</span>
-          </li>
-        ))}
-      </ol>
+      {myTurn ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            play(false);
+          }}
+          className="flex flex-col gap-2"
+        >
+          <div className="flex items-center gap-2">
+            <input
+              value={input}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setProblem(null);
+              }}
+              aria-label="Your city"
+              placeholder={`City starting with ${required.toUpperCase()}`}
+              readOnly={status !== null}
+              maxLength={100}
+              className={inputClass}
+            />
+            <IconButton
+              type="submit"
+              variant="secondary"
+              label="Send"
+              disabled={status !== null || !input.trim()}
+              icon={<Send aria-hidden="true" className="size-full" />}
+            />
+          </div>
+          {message}
+          <Button
+            type="button"
+            variant="ghost"
+            className="self-center"
+            onClick={() => passOrSkip({ action: "pass" }, "Passing…")}
+            disabled={status !== null}
+            label="Pass"
+          />
+        </form>
+      ) : (
+        <Card className="flex flex-col gap-2 px-3 py-3.5">
+          <Clock3 aria-hidden="true" className="size-5 text-fg-secondary" />
+          <p className="text-body-sm">
+            <b>
+              {turn?.name ?? "…"} is thinking of a city with {required.toUpperCase()}.
+            </b>{" "}
+            {before && before.id !== turn?.id ? `You are up after ${before.name}.` : "You are up next."}
+          </p>
+          {turn && (
+            <Button
+              type="button"
+              variant="tertiary"
+              className="self-start"
+              onClick={() => passOrSkip({ action: "skip", target: turn.id }, "Skipping…")}
+              disabled={status !== null}
+              label={`Skip ${turn.name}`}
+            />
+          )}
+          {message}
+        </Card>
+      )}
+
+      {moves.length > 0 && (
+        <Card className="px-3">
+          <ol>
+            {[...moves].reverse().map((m) => (
+              <li
+                key={m.seq}
+                className="flex min-h-12 items-center gap-2 border-b border-border-tertiary py-1 last:border-b-0"
+              >
+                <span className="w-7 shrink-0 font-mono text-body-sm text-fg-secondary">{m.seq}</span>
+                <span className="min-w-0 flex-1 break-words text-body-md">
+                  {m.kind === "city" ? (
+                    m.city
+                  ) : (
+                    <span className="italic text-fg-secondary">passed</span>
+                  )}
+                  {m.manual && (
+                    <span className="ml-2 rounded border border-border-secondary px-1.5 text-caption-default text-fg-secondary">
+                      manual
+                    </span>
+                  )}
+                </span>
+                <span className="flex flex-col items-end leading-tight">
+                  <span className="text-label-md">{nameOf(m.player_id)}</span>
+                  <span className="text-caption-default text-fg-secondary">{when(m.at, now)}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
     </section>
   );
 }

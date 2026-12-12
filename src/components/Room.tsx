@@ -2,7 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { Button, IconButton } from "@mahry/ds";
+import { ArrowLeft, Menu, UserPlus } from "lucide-react";
+import PlayerGrid from "@/components/PlayerGrid";
 import RoomPlay from "@/components/RoomPlay";
+import { BrandHeader, inputClass, screenClass } from "@/components/ui";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import {
   NAME_MAX,
@@ -176,20 +180,62 @@ export default function Room({ code }: { code: string }) {
 
   if (status === "not-found") {
     return (
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col items-center gap-4 px-4 py-16 text-center">
-        <p className="text-2xl font-bold">Room not found</p>
-        <p className="text-zinc-500">
+      <main className={`${screenClass} items-center py-16 text-center`}>
+        <p className="font-heading text-heading-sm">Room not found</p>
+        <p className="text-fg-secondary">
           There&apos;s no room with the code {code}. Check it and try again.
         </p>
-        <Link href="/" className="rounded border border-zinc-400 px-4 py-2 text-sm">
-          Back to start
-        </Link>
+        <Button asChild variant="tertiary">
+          <Link href="/">Back to home</Link>
+        </Button>
       </main>
     );
   }
 
   if (me === undefined || status === "loading" || startLetter === null) {
-    return <main className="p-10 text-center text-zinc-500">Loading…</main>;
+    return <main className="p-10 text-center text-fg-secondary">Loading…</main>;
+  }
+
+  // Not in this room yet: the join screen.
+  if (me === null) {
+    return (
+      <main className={`${screenClass} gap-5`}>
+        <BrandHeader />
+        <h1 className="font-heading text-heading-md font-bold">Join room {code}</h1>
+        {players.length > 0 && (
+          <p className="text-body-sm text-fg-secondary">
+            Playing now: {players.map((p) => p.name).join(", ")}
+          </p>
+        )}
+        <form onSubmit={join} className="flex flex-col gap-3.5">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-label-md">Your name</span>
+            <input
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError(null);
+              }}
+              placeholder="e.g. Adam"
+              maxLength={NAME_MAX}
+              autoFocus
+              className={inputClass}
+            />
+          </label>
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={joining}
+            label={joining ? "Joining…" : "Join"}
+          />
+          {error && (
+            <p role="alert" className="text-body-sm text-fg-error">
+              {error}
+            </p>
+          )}
+        </form>
+      </main>
+    );
   }
 
   // Derived from the moves, never stored: whose turn it is and which letter is needed.
@@ -197,75 +243,53 @@ export default function Room({ code }: { code: string }) {
   const required = requiredLetter(startLetter, moves);
 
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-6 px-4 py-10">
-      <div className="text-center">
-        <p className="text-sm text-zinc-500">Room code</p>
-        <p className="text-7xl font-bold tracking-widest">{code}</p>
-        <button
-          type="button"
-          onClick={share}
-          className="mt-3 rounded border border-zinc-400 px-4 py-2 text-sm"
-        >
-          Share link
-        </button>
-        {shareNote && <p className="mt-2 break-all text-sm text-zinc-500">{shareNote}</p>}
-      </div>
-
-      {me === null && (
-        <form onSubmit={join} className="flex flex-col gap-2">
-          <p className="text-zinc-500">Pick a name to join this room.</p>
-          <input
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setError(null);
-            }}
-            placeholder="Your name"
-            maxLength={NAME_MAX}
-            autoFocus
-            className="w-full rounded-lg border border-zinc-400 bg-transparent px-4 py-3 text-xl"
+    <main className={screenClass}>
+      <header className="flex min-h-11 items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <Link href="/" aria-label="Home" className="flex h-11 w-9 items-center">
+            <ArrowLeft aria-hidden="true" className="size-5" />
+          </Link>
+          <div className="flex flex-col leading-tight">
+            <h1 className="text-label-lg">Room {code}</h1>
+            <p className="text-body-sm text-fg-secondary">
+              {players.length} {players.length === 1 ? "player" : "players"}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <IconButton
+            type="button"
+            variant="tertiary"
+            label="Invite player"
+            onClick={share}
+            icon={<UserPlus aria-hidden="true" className="size-full" />}
           />
-          <button
-            type="submit"
-            disabled={joining}
-            className="rounded-lg border border-zinc-400 px-4 py-2 disabled:opacity-50"
-          >
-            {joining ? "Joining…" : "Join"}
-          </button>
-          {error && <p className="text-red-500">{error}</p>}
-        </form>
+          {/* Opens nothing yet: leaving and ending arrive in step 5. */}
+          <IconButton
+            type="button"
+            variant="tertiary"
+            label="Room options"
+            icon={<Menu aria-hidden="true" className="size-full" />}
+          />
+        </div>
+      </header>
+      {shareNote && (
+        <p role="status" className="break-all text-right text-body-sm text-fg-secondary">
+          {shareNote}
+        </p>
       )}
 
-      {me && (
-        <RoomPlay
-          code={code}
-          me={me}
-          players={players}
-          moves={moves}
-          turn={turn}
-          required={required}
-          onMove={(m) => setMoves((prev) => mergeMoves(prev, [m]))}
-        />
-      )}
+      <PlayerGrid players={players} turnId={turn?.id} myId={me.playerId} />
 
-      <div>
-        <h2 className="mb-2 text-sm text-zinc-500">Players ({players.length})</h2>
-        <ol className="flex flex-col gap-1">
-          {players.map((p) => (
-            <li
-              key={p.id}
-              className={`flex items-center gap-3 text-lg ${turn?.id === p.id ? "font-bold" : ""}`}
-            >
-              <span className="w-8 text-right font-normal text-zinc-500">{p.seat + 1}.</span>
-              <span>{p.name}</span>
-              {me?.playerId === p.id && (
-                <span className="text-sm font-normal text-zinc-500">(you)</span>
-              )}
-              {turn?.id === p.id && <span className="text-sm font-normal text-zinc-500">← up</span>}
-            </li>
-          ))}
-        </ol>
-      </div>
+      <RoomPlay
+        code={code}
+        me={me}
+        players={players}
+        moves={moves}
+        turn={turn}
+        required={required}
+        onMove={(m) => setMoves((prev) => mergeMoves(prev, [m]))}
+      />
     </main>
   );
 }

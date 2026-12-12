@@ -5,7 +5,7 @@ import Room from "@/components/Room";
 // page itself is a thin shell and the part that reads the URL is wrapped.
 export default function RoomPage({ params }: { params: Promise<{ code: string }> }) {
   return (
-    <Suspense fallback={<main className="p-10 text-center text-zinc-500">Loading…</main>}>
+    <Suspense fallback={<main className="p-10 text-center text-fg-secondary">Loading…</main>}>
       <RoomFromUrl params={params} />
     </Suspense>
   );
