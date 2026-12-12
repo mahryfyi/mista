@@ -1,4 +1,5 @@
--- Cities game v2.0: rooms. Paste this whole file into the Supabase SQL editor and run it once.
+-- Cities game: rooms (v2) and their lifecycle (v3). Paste this whole file into the Supabase SQL
+-- editor and run it.
 -- Safe to run again: it only creates what is missing and never deletes data.
 
 -- ---------- Tables ----------
