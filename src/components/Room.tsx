@@ -259,16 +259,18 @@ export default function Room({ code }: { code: string }) {
     if (problem) setError(problem);
   }
 
-  // Phone share sheet if there is one, otherwise copy the link.
+  // Phone share sheet if there is one, otherwise copy the same message.
   async function share() {
     const url = `${location.origin}/room/${code}`;
+    // The link goes inside the text, not in `url`, so chat apps keep it on its own line.
+    const message = `Join my game on Mista\nRoom code: ${code}\n${url}`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: "Mista", text: `Join my Mista game: ${code}`, url });
+        await navigator.share({ title: "Mista", text: message });
         return;
       }
-      await navigator.clipboard.writeText(url);
-      setShareNote("Link copied");
+      await navigator.clipboard.writeText(message);
+      setShareNote("Invite copied");
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return; // closed the share sheet
       setShareNote(url); // couldn't copy: show it so it can be copied by hand
