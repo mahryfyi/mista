@@ -12,8 +12,8 @@
 import { normalise } from "@/lib/normalise";
 import { checkSpelling } from "@/lib/place-check";
 import { cleanCode } from "@/lib/room";
-import { authPlayer, fail } from "@/lib/room-server";
-import { SKIP_WAIT_MS, isRepeat, requiredLetter, turnStartedAt, whoseTurn } from "@/lib/rules";
+import { authPlayer, endIfWon, fail } from "@/lib/room-server";
+import { SKIP_WAIT_MS, isRepeat, livesLeft, requiredLetter, turnStartedAt, whoseTurn } from "@/lib/rules";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 const UNIQUE_VIOLATION = "23505";
@@ -46,9 +46,12 @@ export async function POST(request: Request, ctx: { params: Promise<{ code: stri
   if (!room.started_at) return fail("not-started", 409);
 
   // 2. Turn.
-  const current = whoseTurn(players, moves.data)!; // `me` exists, so there is at least one player
+  const current = whoseTurn(players, moves.data);
+  if (!current) return fail("out", 409); // nobody has lives left
+
   let player_id = me.id;
   if (action === "skip") {
+    if (livesLeft(moves.data, me.id) === 0) return fail("out", 409); // watching only
     if (current.id === me.id) return fail("cant-skip-yourself", 409);
     // Stale click: the turn moved on since this player's screen was drawn. Don't skip the wrong person.
     if (body.target !== current.id) return fail("stale", 409);
@@ -94,5 +97,8 @@ export async function POST(request: Request, ctx: { params: Promise<{ code: stri
     console.error("moves: insert failed:", inserted.error?.message);
     return fail("failed", 500);
   }
+  // A pass or a skip costs a life: that may have decided the game.
+  if (action !== "city") await endIfWon(code, players, [...moves.data, { player_id, kind: "pass" }]);
+
   return Response.json({ move: inserted.data });
 }

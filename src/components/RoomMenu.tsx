@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, IconButton } from "@mahry/ds";
 import { Menu } from "lucide-react";
 import type { Move, Player, Stored } from "@/lib/room";
-import { activePlayers, hostOf, whoseTurn } from "@/lib/rules";
+import { activePlayers, hostOf, whoseTurn, winnerOf } from "@/lib/rules";
 
 type View = "closed" | "options" | "leave" | "end";
 
@@ -51,7 +51,10 @@ export default function RoomMenu({
   const nextUp = whoseTurn(without, moves)?.name;
   const nextHost = hostOf(without)?.name;
   let handover = "";
-  if (myTurn && nextUp) {
+  const winner = started ? winnerOf(without, moves)?.name : undefined;
+  if (winner) {
+    handover = ` ${winner} wins the game.`;
+  } else if (myTurn && nextUp) {
     handover = ` Play moves to ${nextUp}${isHost ? ", who becomes host" : ""}.`;
   } else if (isHost && nextHost) {
     handover = ` ${nextHost} becomes host.`;

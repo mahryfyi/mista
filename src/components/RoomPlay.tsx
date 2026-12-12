@@ -8,7 +8,7 @@ import SkipButton from "@/components/SkipButton";
 import { inputClass } from "@/components/ui";
 import { normalise } from "@/lib/normalise";
 import type { Move, Player, Stored } from "@/lib/room";
-import { activePlayers } from "@/lib/rules";
+import { livesLeft, stillIn } from "@/lib/rules";
 
 // `spelling` is offered as a button; `usable` is false when it starts with the wrong letter.
 type Problem = { text: ReactNode; suggestion?: { spelling: string; usable: boolean } };
@@ -41,6 +41,8 @@ function describe(error: string, city: string, required: string, spelling?: stri
       return { text: `"${city}" isn't in the city list.` };
     case "unavailable":
       return { text: "Couldn't check that city right now. Try again in a moment." };
+    case "out":
+      return { text: "You’re out of lives." };
     case "ended":
       return { text: "This game has ended." };
     case "left":
@@ -111,7 +113,8 @@ export default function RoomPlay({
   }
 
   // Who plays just before me: "You are up after Cai."
-  const bySeat = activePlayers(players);
+  const outOfLives = livesLeft(moves, me.playerId) === 0;
+  const bySeat = stillIn(players, moves);
   const myPlace = bySeat.findIndex((p) => p.id === me.playerId);
   const before = bySeat[(myPlace - 1 + bySeat.length) % bySeat.length];
 
@@ -284,9 +287,13 @@ export default function RoomPlay({
             <b>
               {turn?.name ?? "…"} is thinking of a city with {required.toUpperCase()}.
             </b>{" "}
-            {before && before.id !== turn?.id ? `You are up after ${before.name}.` : "You are up next."}
+            {outOfLives
+              ? "You’re out of lives, but you can keep watching."
+              : before && before.id !== turn?.id
+                ? `You are up after ${before.name}.`
+                : "You are up next."}
           </p>
-          {turn && (
+          {turn && !outOfLives && (
             // The key restarts the countdown for every new turn.
             <SkipButton
               key={since}

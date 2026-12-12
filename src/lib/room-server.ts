@@ -2,6 +2,7 @@
 import "server-only";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { randomCode } from "@/lib/room";
+import { winnerOf } from "@/lib/rules";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 export type AddPlayerResult =
@@ -119,4 +120,20 @@ export async function authPlayer(code: string, body: unknown) {
   }
   if (me.left_at) return { refused: fail("left", 409) };
   return { refused: undefined, room: room.data, players: players.data, me };
+}
+
+// If only one player still has lives, the game is over and they've won. ended_by stays null:
+// nobody pressed End. Call it after anything that can take someone out of the game.
+export async function endIfWon(
+  code: string,
+  players: { id: string; seat: number; left_at?: string | null }[],
+  moves: { player_id: string; kind: string }[],
+) {
+  if (!winnerOf(players, moves)) return;
+  const { error } = await supabaseAdmin()
+    .from("rooms")
+    .update({ ended_at: new Date().toISOString() })
+    .eq("code", code)
+    .is("ended_at", null);
+  if (error) console.error("endIfWon: update failed:", error.message);
 }

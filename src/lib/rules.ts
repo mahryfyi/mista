@@ -58,16 +58,37 @@ export function hostOf<P extends Seated>(players: P[]): P | undefined {
   return activePlayers(players)[0];
 }
 
+export const LIVES = 3;
+
+// A move as the turn rules see it. player_id is whose turn it was.
+type Turn = { player_id: string; kind: string };
+
+// Only a pass costs a life, and being skipped is stored as a pass. Derived, never stored.
+export function livesLeft(moves: Turn[], playerId: string): number {
+  const passes = moves.filter((m) => m.kind === "pass" && m.player_id === playerId).length;
+  return Math.max(0, LIVES - passes);
+}
+
+// Who still takes turns: in the game, with at least one life. In seat order.
+export function stillIn<P extends Seated>(players: P[], moves: Turn[]): P[] {
+  return activePlayers(players).filter((p) => livesLeft(moves, p.id) > 0);
+}
+
+// The only player left with lives, if it's down to one. Only means something once a game has started.
+export function winnerOf<P extends Seated>(players: P[], moves: Turn[]): P | undefined {
+  const left = stillIn(players, moves);
+  return left.length === 1 ? left[0] : undefined;
+}
+
 // Who plays next: the player seated after whoever played last, wrapping round, passing over
-// anyone who left. With no moves yet it's the lowest seat. `moves` must be oldest first, and
-// each one's player_id is whose turn it was (a skipped player's pass counts as theirs).
-// Late joiners slot in by seat. Returns undefined only if nobody is left.
-export function whoseTurn<P extends Seated>(players: P[], moves: { player_id: string }[]): P | undefined {
-  const active = activePlayers(players);
+// anyone who left or has no lives. With no moves yet it's the lowest seat. `moves` must be
+// oldest first. Late joiners slot in by seat. Returns undefined only if nobody can play.
+export function whoseTurn<P extends Seated>(players: P[], moves: Turn[]): P | undefined {
+  const playing = stillIn(players, moves);
   const last = moves[moves.length - 1];
   const lastSeat = players.find((p) => p.id === last?.player_id)?.seat;
-  if (lastSeat === undefined) return active[0]; // no moves yet (or an unknown player)
-  return active.find((p) => p.seat > lastSeat) ?? active[0];
+  if (lastSeat === undefined) return playing[0]; // no moves yet (or an unknown player)
+  return playing.find((p) => p.seat > lastSeat) ?? playing[0];
 }
 
 // When the current turn began, in milliseconds: the start of the game, the last move, or someone

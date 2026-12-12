@@ -363,7 +363,7 @@ export default function Room({ code }: { code: string }) {
         />
       ) : (
         <>
-          <PlayerGrid players={present} turnId={turn?.id} myId={me.playerId} />
+          <PlayerGrid players={present} moves={moves} turnId={turn?.id} myId={me.playerId} />
           <RoomPlay
             code={code}
             me={me}

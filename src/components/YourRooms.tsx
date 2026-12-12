@@ -35,15 +35,16 @@ function storedRooms(): { code: string; playerId: string }[] {
 
 async function loadRow({ code, playerId }: { code: string; playerId: string }): Promise<Row | null> {
   const db = supabaseBrowser();
-  const [room, players, last] = await Promise.all([
+  const [room, players, played] = await Promise.all([
     db.from("rooms").select("created_at, started_at, ended_at").eq("code", code).maybeSingle(),
     db.from("players").select("id, name, seat, left_at").eq("room_code", code),
-    db.from("moves").select("player_id, at").eq("room_code", code).order("seq", { ascending: false }).limit(1),
+    // All of them: whose turn it is depends on who has passed. Newest first, so a cap drops the oldest.
+    db.from("moves").select("player_id, kind, at").eq("room_code", code).order("seq", { ascending: false }),
   ]);
-  if (!room.data || !players.data || !last.data) return null; // gone, or couldn't be read
+  if (!room.data || !players.data || !played.data) return null; // gone, or couldn't be read
   // Not in the room, or left it: it isn't one of my rooms.
   if (!players.data.some((p) => p.id === playerId && !p.left_at)) return null;
-  const turn = whoseTurn(players.data as Player[], last.data);
+  const turn = whoseTurn(players.data as Player[], [...played.data].reverse());
   return {
     code,
     players: activePlayers(players.data as Player[]).length,
@@ -53,7 +54,7 @@ async function loadRow({ code, playerId }: { code: string; playerId: string }): 
       : room.data.started_at && turn?.id === playerId
         ? "your-turn"
         : "waiting",
-    at: last.data[0]?.at ?? room.data.created_at,
+    at: played.data[0]?.at ?? room.data.created_at,
   };
 }
 
